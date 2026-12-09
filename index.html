@@ -351,28 +351,28 @@
       function playBgm() {
         if (!bgm) return;
         bgm.volume = 0;
-        bgm.play().then(function () {
-          var v = 0;
-          (function step() {
-            v = Math.min(BGM_VOL, v + 0.025);
-            bgm.volume = v;
-            if (v < BGM_VOL) requestAnimationFrame(step);
-          })();
-        }).catch(function () {});
+        function start() {
+          bgm.play().then(function () {
+            var v = 0;
+            (function step() {
+              v = Math.min(BGM_VOL, v + 0.025);
+              bgm.volume = v;
+              if (v < BGM_VOL) requestAnimationFrame(step);
+            })();
+          }).catch(function () {});
+        }
+        // 音频没缓冲够就先等，避免边播边下导致一卡一卡
+        if (bgm.readyState >= 3) {
+          start();
+        } else {
+          bgm.addEventListener('canplay', start, { once: true });
+        }
       }
 
       if (bgmBtn) {
         bgmBtn.addEventListener('click', function () {
           if (bgm.paused) {
-            bgm.volume = 0;
-            bgm.play().then(function () {
-              var v = 0;
-              (function step() {
-                v = Math.min(BGM_VOL, v + 0.05);
-                bgm.volume = v;
-                if (v < BGM_VOL) requestAnimationFrame(step);
-              })();
-            }).catch(function () {});
+            playBgm();
             bgmBtn.classList.remove('muted');
           } else {
             bgm.pause();
