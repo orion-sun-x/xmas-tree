@@ -245,27 +245,41 @@ let fpsAcc = 0;
 let fpsCount = 0;
 let degraded = false;
 
+/* ==================== 开场动画时钟 ====================
+ * 解锁前冻结在 0：树不生长、星星不升空、装饰不出现，
+ * 只保留星空/飘雪/烟花这些氛围动画。解锁后才从 0 开始走。 */
+let introStart = -1;   // -1 = 冻结在起点
+function startIntro() {
+  if (introStart < 0) introStart = performance.now() * 0.001;
+}
+if (window.__xmasStarted) {
+  startIntro();
+} else {
+  window.addEventListener('xmas:start', startIntro);
+}
+
 function frame(ms) {
-  const t = ms * 0.001;
+  const tEnv = ms * 0.001;
+  const tIntro = introStart < 0 ? 0 : Math.max(0, tEnv - introStart);
   let dt = lastMs ? (ms - lastMs) * 0.001 : 0.016;
   if (dt > 0.05) dt = 0.05;
   lastMs = ms;
 
   updateCamera(dt);
 
-  tree.update(t, currentHue(t));
+  tree.update(tIntro, currentHue(tIntro));
   // 星星从地面升到树顶，全程"带路"
-  const sk = Math.min(1, Math.max(0, (t - 0.15) / 3.7));
+  const sk = Math.min(1, Math.max(0, (tIntro - 0.15) / 3.7));
   const se = sk * sk * (3 - 2 * sk);
   star.group.position.y = STAR_Y_START + (STAR_Y_END - STAR_Y_START) * se;
 
-  star.update(t, camera);
-  garland.update(t);
-  balls.update(t, camera);
-  snowflakes.update(t);
-  groundRings.update(t);
-  snow.update(t);
-  fireworks.update(t);
+  star.update(tEnv, camera);
+  garland.update(tIntro);
+  balls.update(tIntro, camera);
+  snowflakes.update(tIntro);
+  groundRings.update(tEnv);
+  snow.update(tEnv);
+  fireworks.update(tEnv);
 
   postfx.render();
 

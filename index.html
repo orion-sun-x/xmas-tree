@@ -152,6 +152,61 @@
     padding: 40px; place-items: center; background: #04070a;
     color: #ff8f8f; font-size: 13px; line-height: 1.7; white-space: pre-wrap;
   }
+
+  /* ---------- 密码锁 ---------- */
+  #gate {
+    position: fixed; inset: 0; z-index: 100;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 40%, #0b1622 0%, #04070a 70%);
+    transition: opacity 0.65s ease, visibility 0.65s ease;
+  }
+  #gate.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+  .gate-box {
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+    width: min(86vw, 340px); padding: 40px 44px; text-align: center;
+  }
+  .gate-star {
+    font-size: 34px; line-height: 1; color: #ffe7bb;
+    text-shadow: 0 0 22px rgba(255, 196, 110, 0.6);
+  }
+  .gate-title {
+    font-family: Georgia, "Times New Roman", "Songti SC", serif;
+    font-style: italic; font-size: 18px; letter-spacing: 0.06em;
+    color: rgba(255, 226, 182, 0.9);
+  }
+  .gate-row { display: flex; gap: 10px; width: 100%; }
+  #gate-input {
+    flex: 1; min-width: 0; height: 44px; padding: 0 14px;
+    font-size: 16px; letter-spacing: 0.3em; text-align: center;
+    color: #ffe7bb; background: rgba(8, 17, 21, 0.7);
+    border: 1px solid rgba(150, 215, 205, 0.25); border-radius: 10px; outline: none;
+    transition: border-color 0.25s, box-shadow 0.25s;
+  }
+  #gate-input:focus {
+    border-color: rgba(255, 210, 150, 0.55);
+    box-shadow: 0 0 0 3px rgba(255, 196, 110, 0.12);
+  }
+  #gate-btn {
+    height: 44px; padding: 0 22px;
+    font-size: 15px; letter-spacing: 0.08em;
+    color: #1a1206; background: #ffc76b;
+    border: 0; border-radius: 10px; cursor: pointer;
+    transition: filter 0.2s;
+  }
+  #gate-btn:hover { filter: brightness(1.08); }
+  #gate-msg {
+    min-height: 18px; margin: 0;
+    font-size: 13px; letter-spacing: 0.05em;
+    color: rgba(255, 150, 150, 0.92);
+    opacity: 0; transition: opacity 0.25s;
+  }
+  #gate-msg.show { opacity: 1; }
+  #gate-input.shake { animation: gate-shake 0.35s ease; }
+  @keyframes gate-shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-7px); }
+    40%, 80% { transform: translateX(7px); }
+  }
 </style>
 <script type="importmap">
 {
@@ -200,6 +255,18 @@
     <div class="ring"></div>
     <p>正在生成圣诞树</p>
   </div>
+  <div id="gate">
+    <div class="gate-box">
+      <div class="gate-star">✦</div>
+      <p class="gate-title">请输入密码</p>
+      <div class="gate-row">
+        <input id="gate-input" type="password" inputmode="numeric" maxlength="8" placeholder="····" autocomplete="off" />
+        <button id="gate-btn">进入</button>
+      </div>
+      <p id="gate-msg"></p>
+    </div>
+  </div>
+
   <pre id="err"></pre>
 
   <script type="module">
@@ -215,5 +282,69 @@
     });
   </script>
   <script type="module" src="./src/main.js"></script>
+  <script>
+    (function () {
+      var HASH = '9552e277ebcc7fa191292c6e900d94dfe6e837d8abf76a2da927d4530d2c8f69';
+      var gate = document.getElementById('gate');
+      var input = document.getElementById('gate-input');
+      var btn = document.getElementById('gate-btn');
+      var msg = document.getElementById('gate-msg');
+
+      if (sessionStorage.getItem('xmas-unlocked') === '1') {
+        gate.classList.add('hide');
+        notifyStart();
+        return;
+      }
+
+      function notifyStart() {
+        window.__xmasStarted = true;
+        window.dispatchEvent(new Event('xmas:start'));
+      }
+
+      function hex(buf) {
+        return Array.prototype.map.call(new Uint8Array(buf), function (b) {
+          return b.toString(16).padStart(2, '0');
+        }).join('');
+      }
+
+      function fail() {
+        msg.textContent = '某个日期，再想想';
+        msg.classList.add('show');
+        input.value = '';
+        input.classList.remove('shake');
+        void input.offsetWidth;
+        input.classList.add('shake');
+        input.focus();
+      }
+
+      function tryUnlock() {
+        var v = input.value.trim();
+        if (!v) return;
+        crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)).then(function (buf) {
+          if (hex(buf) === HASH) {
+            sessionStorage.setItem('xmas-unlocked', '1');
+            gate.classList.add('hide');
+            notifyStart();
+          } else {
+            fail();
+          }
+        }).catch(function () {
+          // crypto.subtle 不可用时降级为简单比较（仅 file:// 等极端环境）
+          if (v === '0909') {
+            sessionStorage.setItem('xmas-unlocked', '1');
+            gate.classList.add('hide');
+            notifyStart();
+          } else {
+            fail();
+          }
+        });
+      }
+
+      btn.addEventListener('click', tryUnlock);
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') tryUnlock();
+      });
+    })();
+  </script>
 </body>
 </html>
