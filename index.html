@@ -130,7 +130,15 @@
 
   @media (max-width: 700px) {
     #title { left: 7vw; top: 5.5%; }
-    #panel { display: none; }
+    #panel {
+      right: 20px; top: 72px; bottom: auto;
+    }
+    #panel .panel-body { padding: 9px 11px; gap: 0; }
+    #panel .plabel { display: none; }
+    #panel .prow:nth-child(2),
+    #panel .prow:nth-child(3) { display: none; }
+    #panel .swatches { gap: 9px; }
+    #panel .sw { width: 18px; height: 18px; }
   }
 
   #hint {
@@ -207,6 +215,28 @@
     20%, 60% { transform: translateX(-7px); }
     40%, 80% { transform: translateX(7px); }
   }
+
+  /* ---------- 音乐开关 ---------- */
+  #bgm-toggle {
+    position: fixed; top: 20px; right: 22px; z-index: 9;
+    width: 40px; height: 40px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0;
+    background: rgba(8, 17, 21, 0.62);
+    border: 1px solid rgba(150, 215, 205, 0.18);
+    color: rgba(220, 235, 230, 0.75);
+    cursor: pointer;
+    transition: color 0.25s, border-color 0.25s, transform 0.2s;
+  }
+  #bgm-toggle:hover {
+    color: #ffe7bb;
+    border-color: rgba(255, 210, 150, 0.4);
+  }
+  #bgm-toggle:active { transform: scale(0.94); }
+  #bgm-toggle .wave, #bgm-toggle .wave2 { transition: opacity 0.25s; }
+  #bgm-toggle .mute-line { opacity: 0; transition: opacity 0.25s; }
+  #bgm-toggle.muted .wave, #bgm-toggle.muted .wave2 { opacity: 0; }
+  #bgm-toggle.muted .mute-line { opacity: 1; }
 </style>
 <script type="importmap">
 {
@@ -219,6 +249,17 @@
 </head>
 <body>
   <canvas id="scene"></canvas>
+
+  <audio id="bgm" src="./audio/bgm.mp3" loop preload="auto"></audio>
+
+  <button id="bgm-toggle" title="音乐开关" aria-label="音乐开关">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M11 5 L6 9 H3 v6 h3 l5 4 z" fill="currentColor" stroke="none"/>
+      <path class="wave" d="M15 9 a4 4 0 0 1 0 6"/>
+      <path class="wave2" d="M17.5 7 a7 7 0 0 1 0 10"/>
+      <line class="mute-line" x1="4" y1="4" x2="20" y2="20"/>
+    </svg>
+  </button>
 
   <div id="title">
     <p class="dedication"><span class="n">SXR</span> <span class="heart">♡</span> <span class="n">WLL</span></p>
@@ -299,6 +340,45 @@
       function notifyStart() {
         window.__xmasStarted = true;
         window.dispatchEvent(new Event('xmas:start'));
+        playBgm();
+      }
+
+      /* ---------- 背景音乐：解锁后渐入播放 ---------- */
+      var bgm = document.getElementById('bgm');
+      var bgmBtn = document.getElementById('bgm-toggle');
+      var BGM_VOL = 0.55;
+
+      function playBgm() {
+        if (!bgm) return;
+        bgm.volume = 0;
+        bgm.play().then(function () {
+          var v = 0;
+          (function step() {
+            v = Math.min(BGM_VOL, v + 0.025);
+            bgm.volume = v;
+            if (v < BGM_VOL) requestAnimationFrame(step);
+          })();
+        }).catch(function () {});
+      }
+
+      if (bgmBtn) {
+        bgmBtn.addEventListener('click', function () {
+          if (bgm.paused) {
+            bgm.volume = 0;
+            bgm.play().then(function () {
+              var v = 0;
+              (function step() {
+                v = Math.min(BGM_VOL, v + 0.05);
+                bgm.volume = v;
+                if (v < BGM_VOL) requestAnimationFrame(step);
+              })();
+            }).catch(function () {});
+            bgmBtn.classList.remove('muted');
+          } else {
+            bgm.pause();
+            bgmBtn.classList.add('muted');
+          }
+        });
       }
 
       function hex(buf) {
