@@ -80,9 +80,11 @@ snowflakes.points.renderOrder = -34;
 scene.add(snowflakes.points);
 
 // 献词粒子字：屏幕空间（HUD），星星到顶后粒子汇聚成字
+// 单独放一个 HUD 场景，在 bloom 之后叠加渲染，不参与全局辉光
+const hudScene = new THREE.Scene();
 const titleParticles = createTitleParticles(CONFIG.seed);
 titleParticles.setLayout(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
-scene.add(titleParticles.points);
+hudScene.add(titleParticles.points);
 
 /* ==================== 地面光环与飘雪 ==================== */
 const groundRings = createGroundRings(CONFIG.seed, CONFIG.ground, 1.2);   // 粒子密度 +20%
@@ -275,6 +277,47 @@ if (hueInput) {
   syncHueSlider();
 }
 
+/* ---------- 手机端：滑块点按钮才弹出 ---------- */
+const panelEl = document.getElementById('panel');
+const btnBloom = document.getElementById('btn-bloom');
+
+function closePops() {
+  if (!panelEl) return;
+  panelEl.classList.remove('pop-color', 'pop-bloom');
+  if (btnBloom) btnBloom.classList.remove('active');
+}
+
+function togglePop(name, btn) {
+  if (!panelEl) return;
+  const willOpen = !panelEl.classList.contains(name);
+  closePops();
+  if (willOpen) {
+    panelEl.classList.add(name);
+    if (btn) btn.classList.add('active');
+  }
+}
+
+if (btnBloom) {
+  btnBloom.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePop('pop-bloom', btnBloom);
+  });
+}
+
+// 手机上点色块：展开色相滑块，而不是弹系统取色器
+if (paletteSwatch) {
+  paletteSwatch.addEventListener('click', (e) => {
+    if (window.innerWidth > 700) return;   // 桌面照旧弹取色器
+    e.preventDefault();
+    togglePop('pop-color', null);
+  });
+}
+
+// 点面板以外的任意处收起滑块
+document.addEventListener('pointerdown', (e) => {
+  if (panelEl && !panelEl.contains(e.target)) closePops();
+});
+
 const rotateBtn = document.getElementById('opt-rotate');
 if (rotateBtn) {
   rotateBtn.addEventListener('click', () => {
@@ -382,6 +425,11 @@ function frame(ms) {
   fireworks.update(tEnv);
 
   postfx.render();
+
+  // 献词 HUD：在 bloom 之后叠加，不参与辉光，颜色亮度可完全按设计来
+  renderer.autoClear = false;
+  renderer.render(hudScene, camera);
+  renderer.autoClear = true;
 
   // ---------- 性能兜底：持续掉帧就把设备像素比降到 1 ----------
   if (!degraded) {

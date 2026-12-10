@@ -279,7 +279,7 @@ export function createTitleParticles(seed = 2026) {
 
     const blockW = wide ? 0.30 : (narrow ? 0.688 : 0.30);   // 竖屏手机缩至 0.86×0.8
     const left = wide ? 0.065 : (narrow ? 0.06 : 0.065);
-    const top = wide ? 0.33 : (narrow ? 0.09 : 0.33);
+    const top = wide ? 0.33 : (narrow ? 0.125 : 0.33);   // 竖屏手机留出顶部控件/弹层空间
 
     const sx = blockW;                       // NDC 半宽
     const sy = blockW * ratio * aspect;      // NDC 半高
@@ -291,9 +291,8 @@ export function createTitleParticles(seed = 2026) {
     );
     uniforms.uDpr.value = dpr;
 
-    // 小屏（竖屏手机）压到全局 bloom 阈值 0.66 以下：粒子只亮不发光，
-    // 避免密集文字在小屏上糊成一片光；横屏/桌面保留提亮
-    uniforms.uGlow.value = (narrow && !wide) ? 0.64 : 1.08;
+    // 献词已独立于 bloom 管线（在后期之后叠加），无需再压亮度
+    uniforms.uGlow.value = 1;
   }
 
   return {

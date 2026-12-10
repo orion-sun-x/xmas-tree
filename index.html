@@ -120,6 +120,24 @@
     width: 11px; height: 11px; border-radius: 50%;
     background: #fff; border: 2px solid rgba(8, 17, 21, 0.85);
   }
+
+  /* 桌面：滑块直接内联在行里；图标按钮只在手机出现 */
+  .pop { display: contents; }
+  .icon-btn {
+    display: none;
+    width: 26px; height: 26px; border-radius: 50%;
+    padding: 0; border: 0; background: transparent;
+    font-size: 15px; line-height: 1; cursor: pointer;
+    align-items: center; justify-content: center;
+    opacity: 0.72; transition: opacity 0.2s, transform 0.15s;
+  }
+  .icon-btn:hover { opacity: 1; }
+  .icon-btn:active { transform: scale(0.9); }
+  .icon-btn.active {
+    opacity: 1;
+    background: rgba(150, 215, 205, 0.16);
+    box-shadow: 0 0 0 1px rgba(150, 215, 205, 0.28) inset;
+  }
   .sw {
     width: 17px; height: 17px; border-radius: 50%;
     background: var(--c); border: 0; padding: 0; cursor: pointer;
@@ -179,20 +197,38 @@
       right: 74px; top: 20px; bottom: auto;
     }
     #panel .panel-body {
-      flex-direction: row; align-items: center; gap: 10px;
-      height: 40px; padding: 0 14px; border-radius: 20px;
+      flex-direction: row; align-items: center; gap: 9px;
+      height: 40px; padding: 0 11px; border-radius: 20px;
     }
+    #panel .prow { display: contents; }
     #panel .plabel { display: none; }
-    #panel .prow { gap: 0; }
-    #panel .prow:nth-child(2),
-    #panel .prow:nth-child(3) { display: none; }
+    #panel .prow:nth-child(2) { display: none; }      /* 自转：手机不显示 */
+    #panel .color-controls { gap: 0; }
+    #panel .sw { width: 18px; height: 18px; }
+    #palette-picker { pointer-events: none; }        /* 手机不弹系统取色器，改为展开滑块 */
+    .icon-btn { display: flex; }
     .reset-btn {
-      width: auto; margin: 0; padding: 5px 8px;
+      width: auto; margin: 0; padding: 5px 7px;
       font-size: 10px; letter-spacing: 0.03em; white-space: nowrap;
     }
-    #panel .color-controls { gap: 9px; }
-    #panel .sw { width: 18px; height: 18px; }
-    .hue-slider { display: block; width: 88px; }
+
+    /* 滑块默认收起，点按钮才弹出来 */
+    .hue-slider, #opt-bloom { display: none; }
+    #panel .pop {
+      display: none;
+      position: absolute; top: 46px; left: 50%;
+      transform: translateX(-50%);
+      padding: 9px 14px; border-radius: 14px;
+      background: rgba(8, 17, 21, 0.84);
+      border: 1px solid rgba(150, 215, 205, 0.20);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(7px);
+      -webkit-backdrop-filter: blur(7px);
+    }
+    #panel.pop-color .pop-color,
+    #panel.pop-bloom .pop-bloom { display: flex; align-items: center; }
+    #panel.pop-color .pop-color .hue-slider { display: block; width: 108px; }
+    #panel.pop-bloom .pop-bloom #opt-bloom { display: block; width: 108px; }
   }
 
   #hint {
@@ -336,9 +372,12 @@
           <label class="sw active" id="palette-swatch" style="--c:#21ba3d" title="点击选择配色">
             <input type="color" id="palette-picker" value="#21ba3d" />
           </label>
+        </div>
+        <button id="btn-bloom" class="icon-btn" title="辉光" aria-label="辉光">🌟</button>
+        <span class="pop pop-color">
           <input id="opt-hue" class="hue-slider" type="range" min="0" max="360" step="1" value="131"
                  title="拖动调整色相" aria-label="色相" />
-        </div>
+        </span>
       </div>
       <div class="prow">
         <span class="plabel">自转</span>
@@ -346,7 +385,9 @@
       </div>
       <div class="prow">
         <span class="plabel">辉光</span>
-        <input id="opt-bloom" type="range" min="0" max="1.4" step="0.02" value="0.38" />
+        <span class="pop pop-bloom">
+          <input id="opt-bloom" type="range" min="0" max="1.4" step="0.02" value="0.38" />
+        </span>
       </div>
       <div class="prow">
         <button id="opt-reset" class="reset-btn" title="配色 / 自转 / 辉光 恢复初始">恢复默认</button>
