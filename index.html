@@ -99,6 +99,27 @@
     color: rgba(185, 220, 214, 0.55);
   }
   .swatches { display: flex; gap: 7px; }
+  .color-controls { display: flex; align-items: center; gap: 10px; }
+
+  /* 色相滑块：手机端用滑块调色（桌面隐藏，用取色器） */
+  .hue-slider {
+    display: none;
+    -webkit-appearance: none; appearance: none;
+    width: 92px; height: 8px; border-radius: 4px; outline: none; cursor: pointer;
+    background: linear-gradient(90deg,
+      #ff4d4d, #ffd24d, #8dff4d, #4dff9e, #4de1ff, #4d8dff, #c04dff, #ff4dc4, #ff4d4d);
+  }
+  .hue-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 13px; height: 13px; border-radius: 50%;
+    background: #fff;
+    border: 2px solid rgba(8, 17, 21, 0.85);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+  }
+  .hue-slider::-moz-range-thumb {
+    width: 11px; height: 11px; border-radius: 50%;
+    background: #fff; border: 2px solid rgba(8, 17, 21, 0.85);
+  }
   .sw {
     width: 17px; height: 17px; border-radius: 50%;
     background: var(--c); border: 0; padding: 0; cursor: pointer;
@@ -153,16 +174,25 @@
 
   @media (max-width: 700px) {
     #title { left: 7vw; top: 5.5%; }
+    /* 面板与音乐按钮同一排（top 对齐），避免压住左上角献词 */
     #panel {
-      right: 20px; top: 72px; bottom: auto;
+      right: 74px; top: 20px; bottom: auto;
     }
-    #panel .panel-body { padding: 9px 11px; gap: 0; }
+    #panel .panel-body {
+      flex-direction: row; align-items: center; gap: 10px;
+      height: 40px; padding: 0 14px; border-radius: 20px;
+    }
     #panel .plabel { display: none; }
+    #panel .prow { gap: 0; }
     #panel .prow:nth-child(2),
     #panel .prow:nth-child(3) { display: none; }
-    .reset-btn { font-size: 10px; letter-spacing: 0.04em; padding: 6px 4px; margin-top: 7px; white-space: nowrap; }
-    #panel .swatches { gap: 9px; }
+    .reset-btn {
+      width: auto; margin: 0; padding: 5px 8px;
+      font-size: 10px; letter-spacing: 0.03em; white-space: nowrap;
+    }
+    #panel .color-controls { gap: 9px; }
     #panel .sw { width: 18px; height: 18px; }
+    .hue-slider { display: block; width: 88px; }
   }
 
   #hint {
@@ -302,10 +332,12 @@
     <div class="panel-body">
       <div class="prow">
         <span class="plabel">配色</span>
-        <div class="swatches">
+        <div class="color-controls">
           <label class="sw active" id="palette-swatch" style="--c:#21ba3d" title="点击选择配色">
             <input type="color" id="palette-picker" value="#21ba3d" />
           </label>
+          <input id="opt-hue" class="hue-slider" type="range" min="0" max="360" step="1" value="131"
+                 title="拖动调整色相" aria-label="色相" />
         </div>
       </div>
       <div class="prow">

@@ -22,6 +22,7 @@ uniform vec2 uCenter;       // 文字块中心（NDC）
 uniform vec2 uScale;        // 文字块半宽/半高（NDC）
 uniform float uDpr;
 uniform float uTime;
+uniform float uGlow;        // 亮度系数：小屏压到 bloom 阈值以下，避免光污染
 
 varying vec3 vColor;
 varying float vAlpha;
@@ -52,6 +53,7 @@ precision highp float;
 
 varying vec3 vColor;
 varying float vAlpha;
+uniform float uGlow;
 
 void main() {
   vec2 uv = gl_PointCoord - 0.5;
@@ -60,13 +62,11 @@ void main() {
 
   float d = sqrt(d2) * 2.0;
 
-  // 实心亮核 + 一丢丢外缘微光（点到为止，不做大光晕）
-  float core = 1.0 - smoothstep(0.0, 0.62, d);
-  float halo = (1.0 - smoothstep(0.52, 1.0, d)) * 0.22;
-  float a = clamp(core + halo, 0.0, 1.0);
+  // 实心点：边缘短羽化，不加外圈光晕
+  float a = 1.0 - smoothstep(0.62, 1.0, d);
 
-  // 核心稍提亮、边缘自然衰减 → 轻微发光质感
-  gl_FragColor = vec4(vColor * (1.0 + core * 0.30), a * vAlpha);
+  // uGlow 控制整体亮度：大屏保留提亮，小屏压在 bloom 阈值下，不发光污染
+  gl_FragColor = vec4(vColor * uGlow, a * vAlpha);
 }
 `;
 
@@ -252,6 +252,7 @@ export function createTitleParticles(seed = 2026) {
     uCenter: { value: new THREE.Vector2(0, 0) },
     uScale: { value: new THREE.Vector2(0.2, 0.1) },
     uDpr: { value: 1 },
+    uGlow: { value: 1.08 },
     uTime: { value: 0 },
   };
 
@@ -273,11 +274,12 @@ export function createTitleParticles(seed = 2026) {
   /** 依据视口计算文字块在屏幕上的位置与尺寸 */
   function setLayout(w, h, dpr = 1) {
     const aspect = w / h;
-    const mobile = w < 760;
+    const wide = aspect >= 1.35;             // 横屏/宽屏：沿用桌面比例
+    const narrow = w < 700;                  // 竖屏手机：与 CSS 媒体查询断点一致
 
-    const blockW = mobile ? 0.86 : 0.30;     // 文字块占屏宽比例
-    const left = mobile ? 0.06 : 0.065;
-    const top = mobile ? 0.085 : 0.33;
+    const blockW = wide ? 0.30 : (narrow ? 0.688 : 0.30);   // 竖屏手机缩至 0.86×0.8
+    const left = wide ? 0.065 : (narrow ? 0.06 : 0.065);
+    const top = wide ? 0.33 : (narrow ? 0.09 : 0.33);
 
     const sx = blockW;                       // NDC 半宽
     const sy = blockW * ratio * aspect;      // NDC 半高
@@ -288,6 +290,10 @@ export function createTitleParticles(seed = 2026) {
       1 - 2 * (top + sy * 0.5)
     );
     uniforms.uDpr.value = dpr;
+
+    // 小屏（竖屏手机）压到全局 bloom 阈值 0.66 以下：粒子只亮不发光，
+    // 避免密集文字在小屏上糊成一片光；横屏/桌面保留提亮
+    uniforms.uGlow.value = (narrow && !wide) ? 0.64 : 1.08;
   }
 
   return {

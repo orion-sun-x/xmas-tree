@@ -233,6 +233,17 @@ let bloomStrength = CONFIG.render.bloom.strength;
 // 全色域调色板：点击色块弹出系统取色器，选任意颜色
 const paletteSwatch = document.getElementById('palette-swatch');
 const palettePicker = document.getElementById('palette-picker');
+
+// 手机端的色相滑块：只调色相，饱和度/明度跟随当前色
+const hueInput = document.getElementById('opt-hue');
+
+function syncHueSlider() {
+  if (!hueInput) return;
+  const hsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(colorLock.r, colorLock.g, colorLock.b).getHSL(hsl);
+  hueInput.value = String(Math.round(hsl.h * 360));
+}
+
 if (paletteSwatch && palettePicker) {
   // label 包裹 input，点击 label 原生触发取色器，无需手动 click
   palettePicker.addEventListener('input', (e) => {
@@ -243,7 +254,25 @@ if (paletteSwatch && palettePicker) {
       b: parseInt(hex.slice(5, 7), 16) / 255,
     };
     paletteSwatch.style.setProperty('--c', hex);
+    syncHueSlider();
   });
+}
+
+if (hueInput) {
+  hueInput.addEventListener('input', () => {
+    const hsl = { h: 0, s: 0, l: 0 };
+    new THREE.Color(colorLock.r, colorLock.g, colorLock.b).getHSL(hsl);
+    const c = new THREE.Color().setHSL(
+      parseFloat(hueInput.value) / 360,
+      Math.max(0.38, hsl.s),      // 灰色系时给一点饱和度，否则滑到任何位置都不变色
+      hsl.l
+    );
+    colorLock = { r: c.r, g: c.g, b: c.b };
+    const hex = '#' + c.getHexString();
+    if (palettePicker) palettePicker.value = hex;
+    if (paletteSwatch) paletteSwatch.style.setProperty('--c', hex);
+  });
+  syncHueSlider();
 }
 
 const rotateBtn = document.getElementById('opt-rotate');
@@ -274,6 +303,7 @@ if (resetBtn) {
       paletteSwatch.style.setProperty('--c', hex);
       paletteSwatch.classList.add('active');
     }
+    syncHueSlider();
 
     // ② 自转打开
     cam.autoOn = true;
