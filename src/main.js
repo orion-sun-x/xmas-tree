@@ -1,17 +1,18 @@
 import * as THREE from 'three';
-import { CONFIG } from './config.js';
-import { damp } from './util.js';
-import { createNeedles } from './tree/needles.js';
-import { createStar } from './tree/star.js';
-import { createGarland, createSnowflakes } from './tree/decorations.js';
-import { createBalls } from './tree/balls.js';
-import { createGroundRings } from './env/ground.js';
-import { createSky } from './env/sky.js';
-import { createSnow } from './env/snow.js';
-import { createSnowpack } from './env/snowpack.js';
-import { createFireworks } from './env/fireworks.js';
-import { createPostFX } from './postfx.js';
-import { createTitleParticles } from './ui/titleParticles.js';
+// 版本参数用于破除浏览器/CDN 缓存：改了代码就把 V 加一，避免手机拿到旧模块
+import { CONFIG } from './config.js?v=20261210c';
+import { damp } from './util.js?v=20261210c';
+import { createNeedles } from './tree/needles.js?v=20261210c';
+import { createStar } from './tree/star.js?v=20261210c';
+import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261210c';
+import { createBalls } from './tree/balls.js?v=20261210c';
+import { createGroundRings } from './env/ground.js?v=20261210c';
+import { createSky } from './env/sky.js?v=20261210c';
+import { createSnow } from './env/snow.js?v=20261210c';
+import { createSnowpack } from './env/snowpack.js?v=20261210c';
+import { createFireworks } from './env/fireworks.js?v=20261210c';
+import { createPostFX } from './postfx.js?v=20261210c';
+import { createTitleParticles } from './ui/titleParticles.js?v=20261210c';
 
 /* ==================== 渲染器 ==================== */
 const canvas = document.getElementById('scene');

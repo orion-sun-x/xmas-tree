@@ -125,11 +125,13 @@
   .pop { display: contents; }
   .icon-btn {
     display: none;
-    width: 26px; height: 26px; border-radius: 50%;
+    width: 28px; height: 28px; border-radius: 50%;
     padding: 0; border: 0; background: transparent;
     font-size: 15px; line-height: 1; cursor: pointer;
     align-items: center; justify-content: center;
     opacity: 0.72; transition: opacity 0.2s, transform 0.15s;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
   .icon-btn:hover { opacity: 1; }
   .icon-btn:active { transform: scale(0.9); }
@@ -205,7 +207,8 @@
     #panel .prow:nth-child(2) { display: none; }      /* 自转：手机不显示 */
     #panel .color-controls { gap: 0; }
     #panel .sw { width: 18px; height: 18px; }
-    #palette-picker { pointer-events: none; }        /* 手机不弹系统取色器，改为展开滑块 */
+    /* display:none 才能真阻止 label 转发到系统取色器（pointer-events 拦不住） */
+    #palette-picker { display: none; }
     .icon-btn { display: flex; }
     .reset-btn {
       width: auto; margin: 0; padding: 5px 7px;
@@ -427,7 +430,7 @@
       el.textContent = '异步错误：\n' + (e.reason && (e.reason.stack || e.reason.message) || e.reason);
     });
   </script>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/main.js?v=20261210c"></script>
   <script>
     (function () {
       var HASH = '9552e277ebcc7fa191292c6e900d94dfe6e837d8abf76a2da927d4530d2c8f69';
