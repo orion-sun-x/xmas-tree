@@ -2,24 +2,28 @@ import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 
 /**
- * 程序化极光天空。
+ * 程序化极光天空（星空 + 极光）。
+ *
+ * 极光移植自一份参考实现的 GPU shader（curtain 帘幕函数）：
+ *   用一维 hash/noise/spline 生成 6 条流动的极光幕，
+ *   颜色为绿 / 蓝 / 紫 / 粉的低温配色，随时间缓慢呼吸、翻卷。
  *
  * 为什么用球体而不是全屏平面：
  *   相机绕树旋转时，平面背景会被透视拉伸，转到侧面还会露边；
  *   球体按"世界方向"着色，相当于真正的 skybox，任何角度都成立。
  *
- * 着色思路：
- *   d = 归一化世界方向 → elev = 仰角、azim = 方位角
- *   用 (cos azim, sin azim) 当噪声输入，避免 atan2 在 ±π 处的接缝把极光切成两半。
+ * 坐标映射（关键）：
+ *   参考实现里极光是"屏幕空间"的（x=水平方位 -0.156~1.189，y=高度 0~382）。
+ *   这里映射到天空球方向：x = azim/2π + 0.5，y = (0.85 - elev) * 450，
+ *   于是极光环绕整个天空、出现在地平线上方。
  *
- * 色彩空间（关键）：
- *   本文件里所有颜色都按"屏幕观感"（sRGB）写，
- *   末尾统一 pow(col, 2.2) 压回线性空间再交给渲染管线，
- *   否则会被渲染器当线性值再转一次 sRGB，直接过曝。
+ * 色彩空间：
+ *   所有颜色按"屏幕观感"（sRGB）写，末尾 pow(col, 2.2) 压回线性，
+ *   再交给渲染管线，避免被当成线性值二次转 sRGB 导致过曝。
  */
 
 const vertexShader = /* glsl */ `
-varying vec3 vDir;
+out vec3 vDir;
 
 void main() {
   vDir = normalize(position);
@@ -35,142 +39,105 @@ uniform float uSpeed;
 uniform float uIntensity;
 uniform float uStarDensity;
 
-varying vec3 vDir;
+in vec3 vDir;
+out vec4 fragColor;
 
-float hash21(vec2 p) {
-  p = fract(p * vec2(233.34, 851.73));
-  p += dot(p, p + 23.45);
-  return fract(p.x * p.y);
-}
-
+/* ---------- 星空 hash ---------- */
 float hash31(vec3 p) {
   p = fract(p * 0.3183099 + vec3(0.11, 0.27, 0.43));
   p *= 17.0;
   return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
 }
 
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+/* ---------- 极光：一维 hash / noise / spline ---------- */
+float hash1(float x) {
+  x = fract(x * 0.1031);
+  x *= x + 33.33;
+  return fract(x * (x + x));
 }
 
-float fbm(vec2 p) {
-  float v = 0.0;
-  float amp = 0.5;
-  mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
-  for (int i = 0; i < 5; i++) {
-    v += amp * vnoise(p);
-    p = m * p * 2.03;
-    amp *= 0.5;
-  }
-  return v;
+float noise1(float x) {
+  float cell = floor(x);
+  float f = fract(x);
+  return mix(hash1(cell), hash1(cell + 1.0), f * f * (3.0 - 2.0 * f));
 }
 
-/* 只有 3 个八度的 fbm。
- * ridged 运算（1 - |2f-1|）会把每一层的过零点折成尖角，
- * 用 5 个八度就会在山脊上扎出几十根针。3 个八度最高才 26 频率，
- * 折出来的峰间距在屏幕上有几百像素，才是"起伏"而不是"锯齿"。
- */
-float fbm3(vec2 p) {
-  float v = 0.0;
-  float amp = 0.5;
-  mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
-  for (int i = 0; i < 3; i++) {
-    v += amp * vnoise(p);
-    p = m * p * 2.03;
-    amp *= 0.5;
-  }
-  return v / 0.875;
+float spline(float control[9], float x) {
+  float t = x * 8.0;
+  int k = min(7, int(t));
+  t -= float(k);
+  float previous = control[max(k - 1, 0)];
+  float a = control[k];
+  float b = control[k + 1];
+  float following = control[min(k + 2, 8)];
+  return a + 0.5 * t * (b - previous + t * (2.0 * previous - 5.0 * a + 4.0 * b - following
+    + t * (3.0 * a - previous - 3.0 * b + following)));
 }
 
-/* 单层极光帘幕
- *
- * 这一版专门解决"锯齿感"。锯齿的来源是高频噪声抖动：
- *   fbm 基频 8.5 再叠加 5 个八度，最高到 136 频率，
- *   在球面上就是密密麻麻的针状毛刺，看起来像撕开的纸边。
- *
- * 改法：边界一律用低频正弦叠加——正弦是解析的、无限光滑的，
- * 怎么调都不会出锯齿，而且三个不同频率叠起来就是天然的波浪。
- */
-vec3 auroraLayer(float elev, float azim, vec2 np, float t, float seed, float base, float amp, vec3 cLow, vec3 cHigh) {
-  // ① 帘幕底边：三条不同频率的正弦叠加 → 柔和的波浪线
-  float wave = sin(azim * 2.30 + t * 0.110 + seed * 1.7) * 0.026
-             + sin(azim * 4.70 - t * 0.080 + seed * 3.1) * 0.014
-             + sin(azim * 1.10 + t * 0.050 + seed * 0.6) * 0.020;
+/* ---------- 极光帘幕 ---------- */
+vec3 curtain(vec2 p, vec2 range, float edge[9], float energy[9],
+  vec3 lip, vec3 high, float span, float seed, float movement, float t) {
+  float x = (p.x - range.x) / (range.y - range.x);
+  if (x <= 0.0 || x >= 1.0) return vec3(0.0);
 
-  float warp = fbm(np * 1.4 + seed * 4.13 + vec2(t * 0.012, t * 0.008));
-  float bottom = base + wave + (warp - 0.5) * amp * 0.50;
+  float phase = t * (0.121 + seed * 0.0017) - x * 8.9 + seed;
+  float breathing = sin(phase) + 0.38 * sin(t * 0.103 + x * 14.7 - seed);
 
-  // 竖直方向的归一化高度（跨度拉长，帘幕更舒展）
-  float h = clamp((elev - bottom) / 0.44, 0.0, 1.0);
+  float bent = clamp(x + 0.029 * sin(phase) + 0.019 * sin(t * 0.148 + 13.0 * x + seed), 0.001, 0.999);
+  float longFold = noise1(bent * 11.1 + seed - t * 0.038) - 0.5;
+  float wrinkle = noise1(bent * 21.1 + seed * 2.18 + t * 0.029) - 0.5;
+  float tide = noise1(bent * 8.4 - t * 0.263 + seed * 2.92);
+  float foldRise = smoothstep(0.18, 0.86, tide);
+  float edgeY = spline(edge, bent) + movement * (breathing + 1.34 * (foldRise - 0.44))
+    + longFold * 15.0 + wrinkle * 6.0;
 
-  // ② 垂直起伏：只用低频 fbm，起伏是大尺度的、平滑的
-  float jitter = (fbm(np * 2.0 + vec2(seed, h * 0.50 - t * 0.016)) - 0.5) * 0.095;
-  float hJit = clamp(h + jitter, 0.0, 1.0);
+  float h = edgeY - p.y;
+  if (h < -43.0 || h > span * 3.3) return vec3(0.0);
 
-  // 光带随高度缓缓左右摆动
-  float bend = sin(h * 1.8 + t * 0.12 + seed * 3.0) * 0.26
-             + sin(h * 4.2 - t * 0.08 + seed) * 0.10;
+  float curl = 0.13 + 0.76 * (noise1(bent * 4.2 + seed * 3.9) - 0.5);
+  float along = bent + h * 0.0015 * curl
+    + (0.011 * sin(h * 0.019 + seed + 5.0 * x) - 0.011 * sin(seed + 5.0 * x));
+  float coarse = noise1(along * 8.9 + seed * 5.2 + t * 0.115);
+  float lobes = noise1(along * 19.3 + seed * 17.5 - t * 0.071);
+  float streak = noise1(along * (71.0 + seed * 0.79) + seed * 3.2 + t * 0.105);
+  float shortRay = smoothstep(0.56, 0.94, lobes) * smoothstep(0.46, 0.94, streak);
+  float lengthen = 0.67 + 0.68 * noise1(along * 12.0 + seed * 7.0 + t * 0.023) + 0.16 * sin(phase - 0.45);
 
-  // 大尺度团块：决定哪一片天空亮、哪一片留白
-  float mass = fbm(np * 0.62 + vec2(seed * 5.0 + t * 0.008, seed));
-  float massMask = smoothstep(0.36, 0.74, mass) * 0.96 + 0.03;
+  float up = max(h, 0.0);
+  float down = max(-h, 0.0);
+  float outside = exp(-down * down / (145.0 + span * 2.0));
+  float atmospheric = exp(-up * up / (span * span * 2.55));
+  float column = exp(-up * up / (span * span * lengthen * lengthen * 2.8));
 
-  // ③ 光带：频率降下来、过渡带拉宽 → 宽而柔的光带，不是细柱子
-  // 细密光柱：fbm3 的多八度让柱子有粗有细，不会齐成门帘
-  // 频率随方位变化：疏密不均，才不会像排列整齐的珠帘
-  float freq = (26.0 + 14.0 * mass) * (1.0 + 0.40 * sin(np.x * 3.1 + np.y * 2.3 + seed));
-  float foldRaw = vnoise(np * freq + vec2(bend, seed * 2.0) + vec2(t * 0.016, 0.0));
-  float foldH = smoothstep(0.30, 0.80, foldRaw);
-  foldH = pow(foldH, 1.05) * 1.72;
+  float edgeWidth = 5.2 + 7.7 * coarse + 3.1 * foldRise;
+  float seam = exp(-pow((h - 2.2) / edgeWidth, 2.0));
+  float fold = 0.55 + 0.49 * coarse + 0.17 * lobes;
+  float heat = noise1(along * 7.6 + seed * 0.56 - t * 0.184);
+  float hot = 0.67 + 0.48 * heat;
+  float filling = smoothstep(0.0, 0.12, x) * (1.0 - smoothstep(0.87, 1.0, x));
+  float amount = max(0.0, spline(energy, bent)) * filling;
 
-  // 光柱之间补一层薄雾：没有这层，"柱子"之间会露出纯黑，形成帘子的断裂感
-  float haze = fbm3(np * 1.5 + vec2(seed * 2.0 + t * 0.012, h * 0.9)) * 0.42;
-  foldH += haze * 0.55;
+  vec3 color = mix(lip, high, 0.79 * smoothstep(8.0, span * 1.20, up));
+  float plume = noise1(along * 8.4 - t * 0.263 + seed * 2.92);
+  float cloudTop = span * (0.48 + 0.29 * lobes);
+  float cloud = smoothstep(9.0, span * 0.38, up) * exp(-pow((up - cloudTop) / (span * 0.46), 2.0));
+  vec3 glow = color * (0.35 * atmospheric * fold + 0.20 * column * shortRay
+    + 0.37 * cloud * smoothstep(0.38, 0.91, plume));
+  glow += lip * seam * (0.084 + 0.148 * lobes + 0.05 * heat);
 
-  // 顶部收束减弱，避免收成尖角
-  foldH *= 1.0 - 0.32 * smoothstep(0.05, 0.62, hJit);
-
-  // 竖直方向的能量流动
-  float foldV = 0.70 + 0.56 * fbm(np * 1.9 + vec2(seed, h * 1.5 - t * 0.045));
-
-  // 丝带层次：极轻微的横向纹理，太重会变成"横条纹"
-  float bands = 0.72 + 0.28 * sin(h * 5.2 - t * 0.20 + fbm3(np * 2.4 + seed) * 5.0);
-  foldV *= bands;
-
-  // 上下衰减：底部极柔，顶部在画面之内散尽
-  float vert = smoothstep(-0.34, 0.28, hJit) * (1.0 - smoothstep(0.30, 0.76, hJit));
-
-  vec3 c = mix(cLow, cHigh, clamp(h * 1.25, 0.0, 1.0));
-  return c * (vert * foldH * foldV * massMask);
+  return glow * (amount * hot * outside * 1.56);
 }
 
 void main() {
   vec3 d = normalize(vDir);
   float elev = d.y;
   float azim = atan(d.z, d.x);
-  vec2 np = vec2(cos(azim), sin(azim));
   float t = uTime * uSpeed;
 
-  // ---------- 天空底色 ----------
-  vec3 col = mix(
-    vec3(0.105, 0.135, 0.172),
-    vec3(0.030, 0.045, 0.075),
-    smoothstep(-0.05, 0.75, elev)
-  );
-  col += vec3(0.050, 0.016, 0.105) * smoothstep(0.35, 1.0, elev) * 0.60;
+  /* ---------- 天空底色：地平线附近偏冷蓝，高处更深 ---------- */
+  vec3 col = mix(vec3(0.030, 0.045, 0.075), vec3(0.105, 0.135, 0.172), smoothstep(-0.05, 0.75, elev));
 
-  // ---------- 极光弥散余晖：让天空整体带一点冷绿，避免大片死黑 ----------
-  float glow = fbm(np * 1.3 + vec2(t * 0.012, t * 0.007));
-  col += vec3(0.026, 0.115, 0.090) * glow * smoothstep(-0.02, 0.30, elev) * 0.45;
-
-  // ---------- 星空 ----------
+  /* ---------- 星空 ---------- */
   vec3 sp = d * 92.0;
   vec3 cell = floor(sp);
   float rnd = hash31(cell);
@@ -181,61 +148,58 @@ void main() {
     col += vec3(0.80, 0.88, 1.0) * star * tw * smoothstep(0.02, 0.26, elev) * 0.70;
   }
 
-  // ---------- 极光三层 ----------
-  col += auroraLayer(elev, azim, np, t, 0.00, 0.050, 0.070, vec3(0.14, 0.95, 0.58), vec3(0.22, 0.62, 0.95)) * 0.42;
-  col += auroraLayer(elev, azim, np, t, 1.73, 0.095, 0.090, vec3(0.10, 0.88, 0.62), vec3(0.45, 0.38, 0.98)) * 0.25;
-  col += auroraLayer(elev, azim, np, t, 3.41, 0.140, 0.105, vec3(0.06, 0.62, 0.52), vec3(0.32, 0.62, 0.92)) * 0.14;
+  /* ---------- 极光：6 条帘幕（绿 / 紫 / 蓝 / 绿 / 紫 / 粉） ---------- */
+  float x = azim / 6.28318 + 0.5;
+  float y = (0.30 - elev) * 900.0;
+  vec2 p = vec2(x, y);
+  vec3 light = vec3(0.0);
 
+  light += curtain(p, vec2(-0.156, 0.514),
+    float[9](135.0, 92.0, 91.0, 80.0, 62.0, 83.0, 130.0, 151.0, 147.0),
+    float[9](0.10, 0.35, 0.34, 0.33, 0.55, 0.35, 0.23, 0.12, 0.015),
+    vec3(41.0, 214.0, 160.0) / 255.0, vec3(34.0, 104.0, 173.0) / 255.0, 48.0, 18.28, 17.0, t);
+
+  light += curtain(p, vec2(0.115, 0.548),
+    float[9](100.0, 122.0, 135.0, 160.0, 181.0, 166.0, 149.0, 119.0, 103.0),
+    float[9](0.03, 0.09, 0.18, 0.33, 0.57, 0.38, 0.24, 0.08, 0.01),
+    vec3(104.0, 76.0, 222.0) / 255.0, vec3(147.0, 60.0, 214.0) / 255.0, 47.0, 3.66, 12.0, t);
+
+  light += curtain(p, vec2(0.655, 1.17),
+    float[9](198.0, 222.0, 236.0, 274.0, 269.0, 231.0, 244.0, 208.0, 182.0),
+    float[9](0.02, 0.13, 0.20, 0.31, 0.54, 0.37, 0.10, 0.08, 0.02),
+    vec3(28.0, 154.0, 226.0) / 255.0, vec3(31.0, 95.0, 187.0) / 255.0, 45.0, 42.17, 14.0, t);
+
+  light += curtain(p, vec2(0.509, 1.189),
+    float[9](144.0, 185.0, 224.0, 233.0, 214.0, 157.0, 130.0, 172.0, 146.0),
+    float[9](0.01, 0.08, 0.36, 0.86, 0.72, 0.48, 0.82, 0.43, 0.05),
+    vec3(47.0, 246.0, 157.0) / 255.0, vec3(29.0, 145.0, 150.0) / 255.0, 72.0, 11.92, 26.0, t);
+
+  light += curtain(p, vec2(0.550, 1.127),
+    float[9](102.0, 89.0, 104.0, 136.0, 148.0, 151.0, 106.0, 93.0, 113.0),
+    float[9](0.005, 0.12, 0.32, 0.70, 0.77, 0.53, 0.42, 0.25, 0.05),
+    vec3(119.0, 93.0, 247.0) / 255.0, vec3(227.0, 57.0, 141.0) / 255.0, 69.0, 7.84, 20.0, t);
+
+  light += curtain(p, vec2(0.647, 1.105),
+    float[9](38.0, 54.0, 71.0, 103.0, 106.0, 73.0, 61.0, 89.0, 83.0),
+    float[9](0.00, 0.11, 0.32, 0.40, 0.24, 0.39, 0.47, 0.12, 0.01),
+    vec3(232.0, 74.0, 150.0) / 255.0, vec3(122.0, 44.0, 156.0) / 255.0, 38.0, 29.92, 15.0, t);
+
+  // 水平向两侧渐暗、垂直向地平线渐隐（原版同款衰减）
+  float mast = (x - 0.50) / 0.119;
+  light *= (1.0 - 0.88 * exp(-mast * mast)) * (1.0 - smoothstep(301.0, 382.0, y));
+
+  // 隐藏 azim 接缝：x 接近 0/1（atan2 的 ±π 跳变处）渐隐到 0，
+  // 否则相机转到 -x 轴方向时会看到极光被生硬切断
+  light *= smoothstep(0.0, 0.13, x) * (1.0 - smoothstep(0.87, 1.0, x));
+
+  col += light * 1.20;
+
+  /* ---------- 强度 & 色彩空间 ---------- */
   col *= uIntensity * 0.86;
-
-  // ---------- 远山剪影（两层：远山高而偏蓝灰，近山低而更黑） ----------
-  // 圆润的丘陵：两条低频 vnoise 叠加。不用 ridged——那会把轮廓折出尖角
-  float ridgeA = vnoise(np * 4.0 + vec2(3.0, 1.0)) * 0.64
-               + vnoise(np * 8.6 + vec2(13.0, 7.0)) * 0.36;
-  float ridgeB = vnoise(np * 6.2 + vec2(11.0, 5.0)) * 0.62
-               + vnoise(np * 12.5 + vec2(23.0, 3.0)) * 0.38;
-
-  float r1 = 0.026 + 0.072 * ridgeA;
-  float r2 = 0.008 + 0.044 * ridgeB;
-
-  // 过渡带加宽到 0.013（约 0.75°）：边缘柔和，但不是糊
-  float m1 = smoothstep(r1 + 0.016, r1 - 0.016, elev);
-  float m2 = smoothstep(r2 + 0.014, r2 - 0.014, elev);
-
-  // 山体带一点纵向纹理，避免整块死色
-  float mtex1 = fbm3(np * 4.5 + vec2(0.0, elev * 5.0));
-  float mtex2 = fbm3(np * 6.0 + vec2(7.0, elev * 6.0));
-
-  vec3 mcol1 = vec3(0.028, 0.040, 0.056) * (0.80 + 0.40 * mtex1);
-  vec3 mcol2 = vec3(0.005, 0.009, 0.014) * (0.82 + 0.36 * mtex2);
-
-  // 先铺轮廓光晕（山脊背后透出的极光），再压山体，
-  // 顺序很重要：光晕必须在山体之下，才能形成"山挡在光前面"的效果
-  float rim1 = exp(-pow((elev - r1) / 0.013, 2.0));
-  float rim2 = exp(-pow((elev - r2) / 0.010, 2.0));
-  float rimPulse = 0.82 + 0.18 * sin(t * 0.7 + azim * 5.0);
-
-  col += vec3(0.042, 0.135, 0.120) * rim1 * 0.38 * rimPulse;
-  col += vec3(0.018, 0.055, 0.050) * rim2 * 0.18 * rimPulse;
-
-  col = mix(col, mcol1, m1 * 0.94);
-  col = mix(col, mcol2, m2);
-
-  // ---------- 地平线雾：把山脚、地面、天空缝在一起 ----------
-  float haze = smoothstep(0.15, -0.05, elev);
-  col = mix(col, vec3(0.022, 0.033, 0.044), haze * 0.34);
-
-  // ---------- 暗角 ----------
-  vec2 q = d.xz * 0.92;
-  col *= 1.0 - dot(q, q) * 0.18;
-
-  // ---------- sRGB 观感 → 线性 → 软滚降 ----------
-  // 不用 ACES：它的 S 曲线会把暗部压成负数后 clamp 成 0，
-  // 这种自发光夜景的暗部层次会被吃干净。1-e^(-x) 暗部近乎线性，亮部平滑收敛到 1。
   col = pow(max(col, vec3(0.0)), vec3(2.2));
   col = 1.0 - exp(-col * 1.6);
 
-  gl_FragColor = vec4(col, 1.0);
+  fragColor = vec4(col, 1.0);
 }
 `;
 
@@ -251,6 +215,7 @@ export function createSky() {
     uniforms,
     vertexShader,
     fragmentShader,
+    glslVersion: THREE.GLSL3,
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,

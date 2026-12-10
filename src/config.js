@@ -21,12 +21,12 @@ export const CONFIG = {
     far: 600,
     distance: 9.6,
     height: 3.6,
-    targetY: 2.9,
+    targetY: 2.4,
     autoSpeed: 0.028,
   },
 
   tree: {
-    height: 5.6,
+    height: 4.5,
     radius: 2.05,
     layers: 380,
     needleDensity: 1.0,
@@ -59,8 +59,8 @@ export const CONFIG = {
     perGroup: 150,
     period: 6.0,
     burstTime: 3.2,
-    tailCount: 8,        // 拖尾副本数（不含头部），总粒子 = perGroup × (tailCount+1)
-    tailDt: 0.0375,      // 副本间隔 → 拖尾总长仍是 0.30s，但采样点更密（不显虚线）
+    tailCount: 24,       // 拖尾副本数（不含头部），总粒子 = perGroup × (tailCount+1)
+    tailDt: 0.0125,     // 副本间隔 → 拖尾总长 0.30s，采样点更密
 
     // 点击烟花：槽位循环复用。12 个槽位 ≈ 连点 12 次才开始覆盖最早那朵，
     // 正常手速点不到这个数量，不会看到半截烟花凭空消失。
@@ -70,7 +70,7 @@ export const CONFIG = {
   },
 
   snowfall: {
-    count: 764,          // 546 × 1.4（累计：原 420 → +30% → +40%）
+    count: 1146,         // 764 × 1.5（累计：原 420 → +30% → +40% → +50%）
     area: 16,
     fallSpeed: 0.42,
   },

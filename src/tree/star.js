@@ -8,7 +8,8 @@ import { Rng, TAU } from '../util.js';
  * 沿折线密集撒点形成"线框"，再从中心向外做放射状稀疏填充，
  * 让它看起来是有厚度的立体星而不是一个平面图标。
  *
- * 星星整体做 billboard（始终朝向相机），否则相机一绕就成纸片。
+ * 星星是单面星形（薄片）：绕垂直轴自转到侧面时自然收窄成细线，这是正确效果。
+ * 上升途中 billboarding（yaw=null）由调用方决定。
  */
 
 const vertexShader = /* glsl */ `
@@ -100,6 +101,31 @@ export function createStar(seed, radius = 0.46) {
     }
   }
 
+  // ---------- ② 实心填充：星形内部撒点，形成实心金星 ----------
+  const fillCount = 2600;
+  let accepted = 0;
+  let guard = 0;
+  while (accepted < fillCount && guard < fillCount * 24) {
+    guard++;
+    const fx = (rng.f() * 2 - 1) * radius;
+    const fy = (rng.f() * 2 - 1) * radius;
+    // 射线法判断点在五角星（10 角点）内
+    let inside = false;
+    for (let i = 0, j = 9; i < 10; j = i++) {
+      const xi = corners[i][0], yi = corners[i][1];
+      const xj = corners[j][0], yj = corners[j][1];
+      if (((yi > fy) !== (yj > fy)) && (fx < (xj - xi) * (fy - yi) / (yj - yi) + xi)) {
+        inside = !inside;
+      }
+    }
+    if (inside) {
+      pos.push(fx, fy, (rng.f() - 0.5) * 0.03);
+      sizes.push(rng.range(0.011, 0.019) * pScale);
+      seeds.push(rng.f());
+      accepted++;
+    }
+  }
+
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(sizes, 1));
@@ -134,6 +160,10 @@ export function createStar(seed, radius = 0.46) {
     setPixelScale(v) {
       uniforms.uPixelScale.value = v;
     },
+    /**
+     * camera 传入：billboard（始终朝向相机，上升途中用）
+     * camera 传 null：不动朝向（到顶后由调用方用 group.rotation 匀速自转）
+     */
     update(t, camera) {
       uniforms.uTime.value = t;
       if (camera) group.quaternion.copy(camera.quaternion);

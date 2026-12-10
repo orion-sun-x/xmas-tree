@@ -1,307 +1,317 @@
 import * as THREE from 'three';
-import { Rng, TAU } from '../util.js';
+import { Rng, TAU, clamp } from '../util.js';
 
 /**
- * 树身针叶粒子生成器。
+ * 圣诞树：粒子针叶簇（移植自「星光圣诞树」参考源码）。
  *
- * 核心不是"画一棵树"，而是沿高度撒出一批枝，再从每条枝上扇出针叶点：
+ * 树形算法（反混淆还原自芝麻糊作品 ZMH-TREE-20261114，原生 WebGL2 粒子树）：
+ *   1. 树干轴 trunkAxis：微弯的中心轴。
+ *   2. 树冠螺旋路径 spiralPath：决定「贴近度」，针叶靠近它时偏金黄。
+ *   3. 轮生枝 12 层 REF_TIERS：每层 [高度, 半径, 枝数]，底部大、顶部收尖。
+ *   4. 枝条 branchPoint：从主干沿径向伸出 + 三次曲线下垂。
+ *   5. 针叶簇 needleCluster：沿枝条方向散布 + 垂直/侧向羽状张开，形成松针簇。
+ *   6. 颜色：深墨绿 → 中绿 → 青绿 tint → 金黄（贴近螺旋路径）→ 亮绿高光。
  *
- *   1. 高度分布 —— 用 pow 让下部枝条更密，视觉上更饱满
- *   2. 极坐标锥体 —— 该高度的可用半径 r = R * (1 - h)^0.92，
- *      再用方位角 (cos, sin) 定位枝条方向，天然形成锥形
- *   3. 枝轴与扇出 —— 每条枝有一个方向 axis，沿轴取 N 个截面，
- *      每个截面在垂直于轴的平面内（side / side2 两个基向量）散开一簇针叶
- *   4. 弧度修正 —— py += arc * sin(PI * w)，
- *      让枝不是一条直线而是微微上拱的弧，这是"自然感"的关键
- *   5. 越靠梢越细 —— spread 随 w 衰减，枝梢自然收尖
- *
- * 所有随机走带种子的 Rng，保证每次刷新树形完全一致。
+ * 渲染用 THREE.Points + 点精灵软圆点（正常混合，靠 bloom 提亮亮部）。
+ * 配色面板（applyHue）保留：5 个颜色 uniform 按相对色相偏移生成。
  */
 
+/* ---------------- 参考树常量 ---------------- */
+const REF_TIERS = [
+  [0.80, 2.10, 10], [1.17, 1.99, 10], [1.56, 1.84, 10], [1.97, 1.69, 10],
+  [2.40, 1.54, 9], [2.82, 1.34, 8], [3.24, 1.17, 8], [3.64, 0.99, 7],
+  [4.03, 0.78, 7], [4.42, 0.59, 6], [4.77, 0.39, 5], [5.05, 0.25, 4],
+];
+const REF_R = 3.06;   // 参考树冠半径
+const SP_N = 81;      // 螺旋路径采样点
+
+/* ---------------- 着色器 ---------------- */
 const vertexShader = /* glsl */ `
-attribute float aBirth;
-attribute float aSize;
-attribute float aSeed;
-attribute float aTint;
+attribute float aShade;   // 明暗 0~1（深墨绿→彩色）
+attribute float aTint;    // 青绿 tint
+attribute float aWarm;    // 金黄贴近度
+attribute float aHi;      // 高光强度（2.6% 粒子非零）
+attribute float aLum;     // 亮度抖动
+attribute float aBirth;   // 出生高度（生长动画）
+attribute float aSize;    // 点径
 
 uniform float uTime;
 uniform float uPixelScale;
-uniform float uTreeH;
-uniform float uHalo;
-uniform vec3 uLightDir;
-uniform float uTreeR;
-uniform vec3 uColorDeep;
-uniform vec3 uColorMid;
-uniform vec3 uColorBright;
-uniform float uGrowDur;
 
-varying vec3 vColor;
+varying float vShade;
+varying float vTint;
+varying float vWarm;
+varying float vHi;
+varying float vLum;
 varying float vAlpha;
+varying vec3 vWorldPos;
 
 void main() {
-  vec3 p = position;
-
-  // ---------- 汇聚：从地面四周向中心聚拢成树 ----------
-  // 用 aSeed 拆出两个独立的随机量，省掉额外顶点属性
-  float s1 = fract(aSeed * 7.31);
-  float s2 = fract(aSeed * 13.73);
-
-  // 起点：地面上某个方位，半径 3~9
-  float startAng = s1 * 6.2831853;
-  float startR = 3.0 + s2 * 6.0;
-  vec3 startPos = vec3(cos(startAng) * startR, 0.05, sin(startAng) * startR);
-
-  float raw = clamp((uTime - aBirth) / uGrowDur, 0.0, 1.0);
-  float g = raw * raw * (3.0 - 2.0 * raw);
-
-  p = mix(startPos, position, g);
-
-  // 上拱弧线：像被"吸"上来，而不是直线平移
-  p.y += sin(g * 3.14159265) * 0.75 * (1.0 - g * 0.45);
-
-  // ---------- 微风摆动：高处摆幅更大 ----------
-  float swayAmt = 0.010 * p.y;
-  p.x += sin(uTime * 0.55 + aSeed * 6.283 + p.y * 0.7) * swayAmt;
-  p.z += cos(uTime * 0.47 + aSeed * 6.283 + p.y * 0.9) * swayAmt * 0.8;
-
-  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
+  gl_PointSize = max(1.0, aSize * uPixelScale / -mv.z);
 
-  // ---------- 尺寸：世界单位 → 屏幕像素，随距离衰减 ----------
-  float size = aSize * g;
-  gl_PointSize = max(1.5, size * uHalo * uPixelScale / -mv.z);
+  // 生长：从下往上渐显
+  float grow = smoothstep(aBirth - 0.05, aBirth + 0.35, uTime);
+  vAlpha = grow;
 
-  // ---------- 颜色：内部深、外侧亮 ----------
-  vec3 c = uColorDeep;
-  c = mix(c, uColorMid, smoothstep(0.12, 0.66, aTint));
-  c = mix(c, uColorBright, smoothstep(0.74, 1.0, aTint));
-
-  // ---------- ① 高度光照：树冠顶部受极光照射，底部被自身遮挡而沉下去 ----------
-  float hN = position.y / uTreeH;
-  float hLight = smoothstep(-0.05, 0.60, hN) * (1.0 - 0.55 * smoothstep(0.62, 1.0, hN));
-  c *= 0.72 + 0.40 * hLight;
-
-  // ---------- ② 方向光：径向朝向光源的一侧亮，背面沉入阴影 ----------
-  // 粒子没有法线，用"树心指向该点"的水平径向近似表面朝向
-  vec3 radial = normalize(vec3(position.x, 0.0, position.z) + vec3(1e-5));
-  float facing = dot(radial, uLightDir);
-  c *= 0.62 + 0.48 * smoothstep(-1.0, 1.0, facing);
-
-  // ---------- ③ 体积遮挡：树心被外层枝条遮住所以暗，轮廓边缘受光所以亮 ----------
-  // 这一层是"看起来是一团雾"还是"看起来有体积"的分水岭
-  float rNorm = clamp(length(position.xz) / uTreeR, 0.0, 1.0);
-  c *= 0.70 + 0.40 * smoothstep(0.0, 1.0, rNorm);
-
-  // 闪烁：幅度加大，频率按 seed 错开，形成零星的萤火感
-  float tw = 0.80 + 0.30 * sin(uTime * 2.0 + aSeed * 40.0);
-  c *= tw;
-
-  // 约 6% 的粒子额外提亮，作为"星点"，它们会越过泛光阈值形成光晕
-  float sparkle = step(0.94, aSeed);
-  c *= 1.0 + sparkle * 1.1;
-
-  vColor = c;
-
-  vAlpha = g;
+  vShade = aShade;
+  vTint = aTint;
+  vWarm = aWarm;
+  vHi = aHi;
+  vLum = aLum;
+  vWorldPos = position;
 }
 `;
 
 const fragmentShader = /* glsl */ `
 precision highp float;
 
-varying vec3 vColor;
+uniform vec3 uDeep;
+uniform vec3 uMid;
+uniform vec3 uTeal;
+uniform vec3 uWarm;
+uniform vec3 uBright;
+uniform vec3 uLightDir;
+
+varying float vShade;
+varying float vTint;
+varying float vWarm;
+varying float vHi;
+varying float vLum;
 varying float vAlpha;
+varying vec3 vWorldPos;
 
 void main() {
-  // ---------- 亮核 + 外晕 ----------
   vec2 uv = gl_PointCoord - 0.5;
-  float d2 = dot(uv, uv) * 4.0;        // 0 = 中心, 1 = 点边缘
-  if (d2 > 1.0) discard;
+  float d2 = dot(uv, uv);
+  if (d2 > 0.25) discard;
+  float d = sqrt(d2) * 2.0;
 
-  // 内核：一个实心的小亮心
-  float core = smoothstep(0.20, 0.0, d2);
+  // 软圆点（参考树 pass0：a = 1 - smoothstep(0.29, 0.98, r)）
+  float a = 1.0 - smoothstep(0.29, 0.98, d);
+  if (a < 0.15) discard;
 
-  // 外晕：从中心一路柔和衰减到边缘 —— 这层才是"光晕"
-  float halo = smoothstep(1.0, 0.08, d2) * 0.34;
+  // 针叶颜色：深墨绿 → 中绿 → 青绿 → 金黄 → 亮绿高光
+  vec3 col = mix(uMid, uTeal, vTint);
+  col = mix(col, uWarm, vWarm);
+  col = mix(uDeep, col, vShade);
+  col = mix(col, uBright, vHi);
+  col *= vLum;
 
-  float a = min(core + halo, 1.0);
+  // 方向光：朝向光源的针叶亮、背光暗（参考树 key 因子，立体感关键）
+  float key = 0.82 + 0.32 * dot(normalize(vWorldPos.xz + vec2(0.001)), normalize(uLightDir.xz));
+  col *= key;
 
-  // 只有核心提亮，外晕保持原色，才不会糊成一团白
-  vec3 c = vColor * (1.0 + core * 0.55);
-
-  gl_FragColor = vec4(c, a * vAlpha);
+  gl_FragColor = vec4(col, a * vAlpha);
 }
 `;
 
+/* ---------------- 树生成 ---------------- */
 export function createNeedles(seed, treeCfg, density = 1) {
   const rng = new Rng(seed);
   const H = treeCfg.height;
   const R = treeCfg.radius;
-
-  const pos = [];
-  const birth = [];
-  const size = [];
-  const seeds = [];
-  const tint = [];
-
   const baseY = 0.46;
 
-  /*
-   * 关键：真实松树是"轮生枝"（whorl）一层一层长的，
-   * 每层有若干枝向外伸展，层与层之间有凹槽。
-   * 如果按高度连续撒枝，得到的永远是一个光滑的锥面。
-   */
-  const LAYERS = Math.max(10, Math.round(20 * Math.min(1.2, Math.max(0.6, density))));
+  // 参考树粒子 25 万偏密，这里整体降一档让针叶有间隙透空（避免糊成绒面）
+  density = density * 0.42;
 
-  const axis = new THREE.Vector3();
-  const side = new THREE.Vector3();
-  const side2 = new THREE.Vector3();
-  const UP = new THREE.Vector3(0, 1, 0);
+  // 参考树 → 我们坐标的映射
+  const syY = (H - 0.25 - baseY) / (5.05 - 0.8);   // 树冠高度缩放
+  const sxz = R / REF_R;                            // 半径缩放
 
-  /** 从某个高度、某个方位发射一根枝，沿轴扇出针叶 */
-  function emitBranch(yBase, azim, len, droop, thickness, inner, layerT) {
-    const ca = Math.cos(azim);
-    const sa = Math.sin(azim);
+  /* ---------- 向量工具（零分配） ---------- */
+  function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+  function mul(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+  function lerpV(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function norm(a) {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+  }
+  /** [cos(a)*r, y, sin(a)*r] */
+  function cyl(a, r, y) { return [Math.cos(a) * r, y, Math.sin(a) * r]; }
 
-    const trunkR = 0.075;
-    const sx = ca * trunkR;
-    const sz = sa * trunkR;
+  /* ---------- 参考树形函数（参考树坐标空间） ---------- */
+  function trunkAxis(y) {
+    return [0.046 * Math.sin(1.51 * y), y, 0.057 * Math.sin(1.26 * y + 1) - 0.048];
+  }
 
-    const ex = ca * (trunkR + len);
-    const ez = sa * (trunkR + len);
-    const ey = yBase - len * droop;
+  function spiralPath(t) {
+    const angle = 2.48 + t * TAU * 2.72 + 0.39 * Math.sin(8.8 * t) - 0.15 * Math.sin(20 * t);
+    const y = 0.24 + 5.23 * t + 0.17 * Math.sin(angle + 0.9) * (1 - t) + 0.055 * Math.sin(31 * t);
+    const r = 3.06 * Math.pow(1 - t, 1.08) + 0.15 + 0.19 * Math.sin(24 * t) * (1 - t);
+    return [Math.cos(angle) * r, y, Math.sin(angle) * r];
+  }
 
-    axis.set(ex - sx, ey - yBase, ez - sz);
-    const L = axis.length();
-    if (L < 1e-4) return;
-    axis.multiplyScalar(1 / L);
+  const spSamples = [];
+  for (let i = 0; i < SP_N; i++) spSamples.push(spiralPath(i / (SP_N - 1)));
 
-    side.copy(UP).cross(axis);
-    if (side.lengthSq() < 1e-8) side.set(1, 0, 0);
-    side.normalize();
-    side2.copy(axis).cross(side).normalize();
+  function branchPoint(y, angle, r, t) {
+    const drop = r * (0.27 * t - 0.39 * t * t + 0.24 * t * t * t);
+    const twist = angle + 0.12 * t * t * Math.sin(2.4 * angle);
+    const ax = trunkAxis(y);
+    return [ax[0] + Math.cos(twist) * r * t, ax[1] + drop, ax[2] + Math.sin(twist) * r * t];
+  }
 
-    const segs = Math.max(4, Math.round(L * (inner ? 13 : 24) * density));
-    const arc = rng.range(0.07, 0.17) * L;
+  /* ---------- 粒子缓冲（参考树坐标先生成） ---------- */
+  const pos = [];
+  const shadeArr = [];
+  const tintArr = [];
+  const warmArr = [];
+  const hiArr = [];
+  const lumArr = [];
+  const sizeArr = [];
 
-    for (let s = 0; s <= segs; s++) {
-      const w = s / segs;
+  function pushP(p, shade, tint, warm, hi, lum, size) {
+    pos.push(p[0], p[1], p[2]);
+    shadeArr.push(shade);
+    tintArr.push(tint);
+    warmArr.push(warm);
+    hiArr.push(hi);
+    lumArr.push(lum);
+    sizeArr.push(size);
+  }
 
-      const px = sx + axis.x * L * w;
-      const py = yBase + axis.y * L * w + arc * Math.sin(Math.PI * w);
-      const pz = sz + axis.z * L * w;
+  /* ---------- 针叶簇 ---------- */
+  function needleCluster(start, end, dark, spread, tierR, scale) {
+    const dir = norm(sub(end, start));
+    const up = norm(cross([0, 1, 0], dir));
+    const side = cross(dir, up);
+    const count = Math.max(6, Math.floor((51 + 148 * tierR) * density));
 
-      const kCount = Math.max(2, Math.round((inner ? 5.6 - w * 1.8 : 10.4 - w * 4.0) * density * thickness));
-      const spread = (0.028 + 0.082 * (1 - w)) * thickness * (0.7 + 0.6 * rng.f());
+    const mid = lerpV(start, end, 0.55);
+    const midT = clamp(Math.round((mid[1] - 0.24) / 5.23 * (SP_N - 1)), 0, SP_N - 1);
+    const near = spSamples[midT];
+    const dx = mid[0] - near[0];
+    const dz = mid[2] - near[2];
+    const closeness = 0.30 * Math.exp(-1.1 * (dx * dx + dz * dz));
 
-      for (let k = 0; k < kCount; k++) {
-        const ang = rng.f() * TAU;
-        const rr = spread * Math.pow(rng.f(), 0.55);
-        const ox = Math.cos(ang) * rr;
-        const oy = Math.sin(ang) * rr;
+    for (let i = 0; i < count; i++) {
+      const u = Math.pow(rng.f(), 0.92);
+      const spreadR = Math.pow(1 - u, 0.52) * (0.47 + 0.53 * Math.sin(Math.PI * u));
+      const a = (rng.f() - rng.f()) * spread * spreadR;
+      const b = (rng.f() - rng.f()) * spread * 0.59 * spreadR + 0.032 * Math.sin(u * Math.PI);
 
-        const jit = L * 0.020;
+      const base = lerpV(start, end, u);
+      const p = add(add(base, mul(up, a)), mul(side, b));
 
-        const vx = px + side.x * ox + side2.x * oy + rng.range(-jit, jit);
-        let vy = py + side.y * ox + side2.y * oy + rng.range(-jit, jit);
-        const vz = pz + side.z * ox + side2.z * oy + rng.range(-jit, jit);
+      const rad = Math.hypot(p[0], p[2]);
+      const light = Math.min(1, 0.22 + 0.55 * rad + 0.05 * p[1]);
+      const shade = clamp((0.14 + 0.43 * u + 0.18 * dark) * light * scale + rng.range(-0.1, 0.15), 0.03, 1);
+      const tint = 0.18 + 0.14 * Math.sin(3.9 * p[1] + 2.9 * p[0]);
 
-        vy -= rr * 0.30;
+      const r2 = rng.f();
+      const hi = r2 < 0.015 ? rng.range(0.22, 0.5) : 0;
+      const lum = rng.range(0.52, 0.78);
+      const size = rng.range(0.015, 0.029) * (r2 < 0.08 ? 1.27 : 1);
 
-        pos.push(vx, vy, vz);
+      pushP(p, shade, tint, closeness, hi, lum, size);
+    }
+  }
 
-        // 线性高度 → 树的视觉高度均匀上升。
-        // 之前试过"累积体积映射"（更严格的匀速），但它让底部 85% 的粒子
-        // 全挤在最早的 15% 高度里，结果是"底部堆很久、然后突然长高"，反而更顿挫。
-        // 真正的丝滑来自：高度线性 + 0.55s 的大幅随机抖动（把队列彻底打散）。
-        const hNc = Math.min(1, Math.max(0, vy / H));
-        birth.push(hNc * 2.90 + rng.f() * 0.55);
+  /* ---------- 主循环：12 层轮生枝 ---------- */
+  for (let ti = 0; ti < REF_TIERS.length; ti++) {
+    const tierY = REF_TIERS[ti][0];
+    const tierR = REF_TIERS[ti][1];
+    const tierN = REF_TIERS[ti][2];
 
-        size.push(rng.range(0.013, 0.031) * (0.76 + w * 0.46));
+    for (let i = 0; i < tierN; i++) {
+      const angle = (i / tierN) * TAU + 1.47 * ti + rng.range(-0.19, 0.19);
+      const y = tierY + rng.range(-0.11, 0.1);
+      const r = tierR * rng.range(0.62, 1.22) * (1 + 0.06 * Math.cos(3 * angle + ti));
+      const scale = rng.range(0.77, 1.25);
+      const subN = Math.round(8 + 3.6 * r);
 
-        seeds.push(rng.f());
+      for (let k = 1; k <= subN; k++) {
+        const t = k / (subN + 1);
+        const start = branchPoint(y, angle, r, t);
+        const dirSign = (k % 2) ? 1 : -1;
+        const sd = angle + dirSign * rng.range(0.71, 1.34);
+        const spread = (0.073 + 0.24 * r * Math.pow(Math.sin(Math.PI * t), 0.8)) * rng.range(0.75, 1.28);
 
-        // 层内短枝偏暗 → 外层亮、内层暗，层次才立得起来
-        const t0 = w * 0.82 + rng.f() * 0.24;
-        tint.push(Math.min(1, inner ? t0 * 0.70 : t0));
+        const end = add(start, cyl(sd, spread, spread * rng.range(-0.24, 0.42)));
+        needleCluster(start, end, 0.15, 0.04 + 0.37 * spread, spread, scale);
+
+        const mid2 = lerpV(start, end, rng.range(0.38, 0.6));
+        const end2 = add(mid2, cyl(sd - 0.55 * dirSign,
+          spread * rng.range(0.34, 0.65), spread * rng.range(0.21, 0.56)));
+        needleCluster(mid2, end2, 0.42, 0.031 + 0.22 * spread, 0.65 * spread, scale);
+      }
+
+      // 末端针叶簇
+      const s0 = branchPoint(y, angle, r, 0.64);
+      const s1 = branchPoint(y, angle, r, 1.09);
+      needleCluster(s0, s1, 0.6, 0.066 + 0.032 * r, 0.42 * r, scale);
+
+      // 条件侧枝
+      if (i % 2 === ti % 2) {
+        const b0 = branchPoint(y + rng.range(0.06, 0.14), angle, r, 0.12);
+        const b1 = add(b0, cyl(angle + rng.range(0.15, 0.42), r * rng.range(0.43, 0.63), rng.range(0.17, 0.32)));
+        needleCluster(b0, b1, 0.3, 0.054 + 0.065 * r, 0.55 * r, 0.9 * scale);
+
+        const bMid = lerpV(b0, b1, 0.53);
+        const b2 = add(bMid, cyl(angle - 0.65, 0.21 * r, rng.range(0.11, 0.2)));
+        needleCluster(bMid, b2, 0.15, 0.075, 0.25 * r, 0.87 * scale);
       }
     }
   }
 
-  // ==================== 逐层生成 ====================
-  for (let L = 0; L < LAYERS; L++) {
-    const t = L / (LAYERS - 1);
+  /* ---------- 映射到我们坐标 + 构建 Buffer ---------- */
+  const n = shadeArr.length;
+  const positions = new Float32Array(n * 3);
+  const aShade = new Float32Array(n);
+  const aTint = new Float32Array(n);
+  const aWarm = new Float32Array(n);
+  const aHi = new Float32Array(n);
+  const aLum = new Float32Array(n);
+  const aBirth = new Float32Array(n);
+  const aSize = new Float32Array(n);
 
-    // 层高度：下部层间距大、上部密（真实松树的轮生规律）
-    const yLayer = baseY + Math.pow(t, 1.06) * (H - baseY) * 0.955;
+  for (let i = 0; i < n; i++) {
+    const x = pos[i * 3];
+    const y = pos[i * 3 + 1];
+    const z = pos[i * 3 + 2];
+    const yOurs = baseY + (y - 0.8) * syY;
+    positions[i * 3] = x * sxz;
+    positions[i * 3 + 1] = yOurs;
+    positions[i * 3 + 2] = z * sxz;
 
-    // 该层半径：整体随高度收缩，每层再带 ±10% 随机，破掉光滑轮廓
-    const rBase = R * 0.94 * Math.pow(1 - t, 0.88) * rng.range(0.90, 1.10);
-
-    // ---------- 主枝：下部 15 根、上部 7 根，绕一圈 ----------
-    const mainCount = Math.round(15 - 8 * t);
-    for (let b = 0; b < mainCount; b++) {
-      const azim = (b / mainCount) * TAU + L * 1.37 + rng.range(-0.13, 0.13);
-      emitBranch(
-        yLayer + rng.range(-0.065, 0.065),
-        azim,
-        rBase * rng.range(0.62 + 0.20 * t, 0.80 + 0.16 * t),
-        rng.range(0.16, 0.28) + Math.sin(t * Math.PI) * rng.range(0.08, 0.20),
-        rng.range(0.85, 1.15),
-        false,
-        t
-      );
-    }
-
-    // ---------- 层内补枝：短、朝内，把每层填成"扇形托盘" ----------
-    const fillCount = Math.round(17 - 7 * t);
-    for (let b = 0; b < fillCount; b++) {
-      const azim = ((b + 0.5) / fillCount) * TAU + L * 1.37 + rng.range(-0.22, 0.22);
-      emitBranch(
-        yLayer + rng.range(-0.150, 0.150),
-        azim,
-        rBase * rng.range(0.30, 0.58),
-        rng.range(0.20, 0.34) + Math.sin(t * Math.PI) * rng.range(0.08, 0.18),
-        rng.range(0.95, 1.35),
-        true,
-        t
-      );
-    }
+    aShade[i] = shadeArr[i];
+    aTint[i] = tintArr[i];
+    aWarm[i] = warmArr[i];
+    aHi[i] = hiArr[i];
+    aLum[i] = lumArr[i];
+    aBirth[i] = clamp(yOurs / H, 0, 1);
+    aSize[i] = sizeArr[i] * sxz;
   }
 
-  // ==================== 树干：从枝缝里透出来的一小段 ====================
-  for (let i = 0; i < 1600; i++) {
-    const y = rng.range(0.02, 1.4);
-    const r = 0.072 * (1 - y / 1.9) + 0.020;
-    const a = rng.f() * TAU;
-    pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
-    birth.push(Math.min(1, y / H) * 2.90 + rng.f() * 0.55);
-    size.push(rng.range(0.011, 0.024));
-    seeds.push(rng.f());
-    tint.push(0.06);
-  }
-
-  const count = pos.length / 3;
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geometry.setAttribute('aBirth', new THREE.Float32BufferAttribute(birth, 1));
-  geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
-  geometry.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
-  geometry.setAttribute('aTint', new THREE.Float32BufferAttribute(tint, 1));
-  geometry.computeBoundingSphere();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('aShade', new THREE.Float32BufferAttribute(aShade, 1));
+  geo.setAttribute('aTint', new THREE.Float32BufferAttribute(aTint, 1));
+  geo.setAttribute('aWarm', new THREE.Float32BufferAttribute(aWarm, 1));
+  geo.setAttribute('aHi', new THREE.Float32BufferAttribute(aHi, 1));
+  geo.setAttribute('aLum', new THREE.Float32BufferAttribute(aLum, 1));
+  geo.setAttribute('aBirth', new THREE.Float32BufferAttribute(aBirth, 1));
+  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(aSize, 1));
+  geo.computeBoundingSphere();
 
   const uniforms = {
+    uDeep: { value: new THREE.Color() },
+    uMid: { value: new THREE.Color() },
+    uTeal: { value: new THREE.Color() },
+    uWarm: { value: new THREE.Color() },
+    uBright: { value: new THREE.Color() },
+    uLightDir: { value: new THREE.Vector3(-0.5, 0.3, 0.82).normalize() },
     uTime: { value: 0 },
     uPixelScale: { value: 1000 },
-    uTreeH: { value: H },
-    uHalo: { value: 1.45 },
-    uLightDir: { value: new THREE.Vector3(-0.55, 0.35, 0.76).normalize() },
-    uTreeR: { value: R },
-    uColorDeep: { value: new THREE.Color(0x061f14) },
-    uColorMid: { value: new THREE.Color(0x17804f) },
-    uColorBright: { value: new THREE.Color(0x66e8ac) },
-    uGrowDur: { value: treeCfg.growDuration },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -309,41 +319,53 @@ export function createNeedles(seed, treeCfg, density = 1) {
     vertexShader,
     fragmentShader,
     transparent: true,
-    depthWrite: false,
-    depthTest: true,
-    blending: THREE.NormalBlending,
+    depthWrite: true,
   });
 
-  const points = new THREE.Points(geometry, material);
-  points.frustumCulled = false;
+  const mesh = new THREE.Points(geo, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -50;
+
+  // 树干：CylinderGeometry 实心柱（棕色），从地面到树冠底部（顶部被枝叶遮住）
+  const trunkGeo = new THREE.CylinderGeometry(0.10, 0.20, 1.0, 10);
+  const trunkMat = new THREE.MeshBasicMaterial({ color: 0x4a3222 });
+  const trunkMesh = new THREE.Mesh(trunkGeo, trunkMat);
+  trunkMesh.position.y = 0.5;
+  trunkMesh.renderOrder = -52;
+
+  // 树身 + 树干合成一个 Group
+  const group = new THREE.Group();
+  group.add(mesh);
+  group.add(trunkMesh);
 
   /**
-   * 整棵树的色相循环。
-   * 不用每帧重建 BufferGeometry，只改三个 uniform 颜色，
-   * 成本可以忽略。饱和度与亮度固定，只让色相沿色环走。
+   * 配色：完整跟随选中的 RGB（色相/饱和度/明度都跟随）。
+   * 以选中色为主色 uMid，其余 4 色按「深→中→青→金黄→亮」的相对关系推导。
    */
-  function applyHue(hueAbs) {
-    const h = ((hueAbs % 1) + 1) % 1;
-    uniforms.uColorDeep.value.setHSL(h, 0.88, 0.070);
-    uniforms.uColorMid.value.setHSL(h, 0.84, 0.255);
-    uniforms.uColorBright.value.setHSL(h, 0.86, 0.495);
+  const _tmpColor = new THREE.Color();
+  const _hsl = { h: 0, s: 0, l: 0 };
+  function applyColor(r, g, b) {
+    _tmpColor.setRGB(r, g, b);
+    _tmpColor.getHSL(_hsl);
+    const h = _hsl.h, s = _hsl.s, l = _hsl.l;
+    uniforms.uDeep.value.setHSL(h, clamp(s * 0.9, 0, 1), clamp(l * 0.30, 0.015, 0.6));
+    uniforms.uMid.value.setHSL(h, s, l);
+    uniforms.uTeal.value.setHSL(h + 0.04, clamp(s * 0.88, 0, 1), clamp(l * 0.94, 0, 1));
+    uniforms.uWarm.value.setHSL(h - 0.22, clamp(s * 0.9, 0, 1), clamp(l * 1.12, 0, 1));
+    uniforms.uBright.value.setHSL(h, clamp(s * 0.85, 0, 1), clamp(l * 1.5, 0, 1));
   }
+  applyColor(33 / 255, 186 / 255, 61 / 255);   // 默认 RGB(33,186,61)
 
   return {
-    points,
+    mesh: group,
     uniforms,
-    count,
-    setPixelScale(scale) {
-      uniforms.uPixelScale.value = scale;
+    count: n,
+    setPixelScale(v) {
+      uniforms.uPixelScale.value = v;
     },
-    update(t, hue01) {
+    update(t, color) {
       uniforms.uTime.value = t;
-      if (hue01 !== undefined) applyHue(hue01);
-    },
-    setPalette(deep, mid, bright) {
-      uniforms.uColorDeep.value.setHex(deep);
-      uniforms.uColorMid.value.setHex(mid);
-      uniforms.uColorBright.value.setHex(bright);
+      if (color !== undefined) applyColor(color.r, color.g, color.b);
     },
   };
 }

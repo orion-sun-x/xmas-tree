@@ -6,9 +6,12 @@ import { createStar } from './tree/star.js';
 import { createGarland, createSnowflakes } from './tree/decorations.js';
 import { createBalls } from './tree/balls.js';
 import { createGroundRings } from './env/ground.js';
+import { createSky } from './env/sky.js';
 import { createSnow } from './env/snow.js';
+import { createSnowpack } from './env/snowpack.js';
 import { createFireworks } from './env/fireworks.js';
 import { createPostFX } from './postfx.js';
+import { createTitleParticles } from './ui/titleParticles.js';
 
 /* ==================== 渲染器 ==================== */
 const canvas = document.getElementById('scene');
@@ -37,13 +40,20 @@ const camera = new THREE.PerspectiveCamera(
 
 /* ==================== 树身 ==================== */
 const tree = createNeedles(CONFIG.seed, CONFIG.tree, CONFIG.tree.needleDensity);
-tree.points.renderOrder = -50;
-scene.add(tree.points);
+tree.mesh.renderOrder = -50;
+scene.add(tree.mesh);
 
 /* ==================== 装饰 ==================== */
-const star = createStar(CONFIG.seed, 0.46 * 0.85);   // 体积缩小 15%
-const STAR_Y_START = 0.30;                       // 起始：贴地面
+const star = createStar(CONFIG.seed, 0.46 * 0.85 * 0.7);   // 体积缩小约 30%
+const STAR_Y_START = 0.34;                       // 起始：树冠底部（灯带起点）
 const STAR_Y_END = CONFIG.tree.height + 0.16;    // 终点：树顶
+const STAR_TURNS = 4.0;                          // 星星螺旋圈数（6 圈减到 4 圈）
+const STAR_R = CONFIG.tree.radius;               // 螺旋半径
+const STAR_SPIN_SPEED = (Math.PI * 2) / 12;      // 到顶后自转：12 秒/圈（匀速缓慢）
+const STAR_SPIN_DELAY = 5.65;                    // 自转起点：0.15 + 5.5（到达树顶）
+const TITLE_START = 6.35;                        // 献词粒子开始汇聚：星星到顶后 0.7s
+const TITLE_DUR = 2.80;                          // 汇聚时长
+let starYawBase = null;                          // 自转起始朝向（对齐相机方位，切换无跳变）
 star.group.position.set(0, STAR_Y_START, 0);
 star.group.renderOrder = -30;
 scene.add(star.group);
@@ -69,6 +79,11 @@ const snowflakes = createSnowflakes(CONFIG.seed, CONFIG.tree, {
 snowflakes.points.renderOrder = -34;
 scene.add(snowflakes.points);
 
+// 献词粒子字：屏幕空间（HUD），星星到顶后粒子汇聚成字
+const titleParticles = createTitleParticles(CONFIG.seed);
+titleParticles.setLayout(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
+scene.add(titleParticles.points);
+
 /* ==================== 地面光环与飘雪 ==================== */
 const groundRings = createGroundRings(CONFIG.seed, CONFIG.ground, 1.2);   // 粒子密度 +20%
 groundRings.points.renderOrder = -20;
@@ -76,6 +91,14 @@ scene.add(groundRings.points);
 
 const snow = createSnow(CONFIG.seed, CONFIG.snowfall, 1);
 scene.add(snow.points);
+
+const snowpack = createSnowpack(CONFIG.seed, 1);
+snowpack.group.renderOrder = -22;
+scene.add(snowpack.group);
+
+/* ---------------- 极光天空 ---------------- */
+const sky = createSky();
+scene.add(sky.mesh);
 
 /* ---------------- 背景烟花 ---------------- */
 const fireworks = createFireworks(CONFIG.seed, CONFIG.fireworks, 1);
@@ -96,6 +119,7 @@ function updatePixelScale() {
   snowflakes.setPixelScale(scale);
   groundRings.setPixelScale(scale);
   snow.setPixelScale(scale);
+  snowpack.setPixelScale(scale);
   fireworks.setPixelScale(scale);
 }
 updatePixelScale();
@@ -196,32 +220,31 @@ function updateCamera(dt) {
   camera.lookAt(0, targetY, 0);
 }
 
-/* ==================== 色相控制 ==================== */
-let hueLock = 0.335; // 默认固定圣诞绿；置 null 才会自动循环（PALETTES 在其后定义，所以这里写字面值）
+/* ==================== 配色控制 ==================== */
+let colorLock = { r: 33 / 255, g: 186 / 255, b: 61 / 255 }; // 默认 RGB(33,186,61)
 
-function currentHue(t) {
-  if (hueLock !== null) return hueLock;
-  return 0.315 + (t / CONFIG.render.huePeriod) % 1;
+function currentColor() {
+  return colorLock;
 }
 
 /* ==================== 控制面板 ==================== */
-const PALETTES = {
-  festive: 0.335,   // 固定圣诞绿（约 121°），不再自动变色
-  ice: 0.545,
-  gold: 0.105,
-  rose: 0.925,
-};
-
 let bloomStrength = CONFIG.render.bloom.strength;
 
-document.querySelectorAll('#panel .sw').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('#panel .sw').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    const key = btn.dataset.palette;
-    hueLock = PALETTES[key];
+// 全色域调色板：点击色块弹出系统取色器，选任意颜色
+const paletteSwatch = document.getElementById('palette-swatch');
+const palettePicker = document.getElementById('palette-picker');
+if (paletteSwatch && palettePicker) {
+  // label 包裹 input，点击 label 原生触发取色器，无需手动 click
+  palettePicker.addEventListener('input', (e) => {
+    const hex = e.target.value;
+    colorLock = {
+      r: parseInt(hex.slice(1, 3), 16) / 255,
+      g: parseInt(hex.slice(3, 5), 16) / 255,
+      b: parseInt(hex.slice(5, 7), 16) / 255,
+    };
+    paletteSwatch.style.setProperty('--c', hex);
   });
-});
+}
 
 const rotateBtn = document.getElementById('opt-rotate');
 if (rotateBtn) {
@@ -235,6 +258,30 @@ const bloomInput = document.getElementById('opt-bloom');
 if (bloomInput) {
   bloomInput.addEventListener('input', () => {
     bloomStrength = parseFloat(bloomInput.value);
+    postfx.setBloom({ strength: bloomStrength });
+  });
+}
+
+// 恢复默认：配色 / 自转 / 辉光 回到初始状态
+const resetBtn = document.getElementById('opt-reset');
+if (resetBtn) {
+  resetBtn.addEventListener('click', () => {
+    // ① 配色回到默认绿 RGB(33,186,61)
+    const hex = '#21ba3d';
+    colorLock = { r: 33 / 255, g: 186 / 255, b: 61 / 255 };
+    if (palettePicker) palettePicker.value = hex;
+    if (paletteSwatch) {
+      paletteSwatch.style.setProperty('--c', hex);
+      paletteSwatch.classList.add('active');
+    }
+
+    // ② 自转打开
+    cam.autoOn = true;
+    if (rotateBtn) rotateBtn.classList.add('active');
+
+    // ③ 辉光回到初始值
+    bloomStrength = CONFIG.render.bloom.strength;
+    if (bloomInput) bloomInput.value = String(bloomStrength);
     postfx.setBloom({ strength: bloomStrength });
   });
 }
@@ -267,18 +314,41 @@ function frame(ms) {
 
   updateCamera(dt);
 
-  tree.update(tIntro, currentHue(tIntro));
-  // 星星从地面升到树顶，全程"带路"
-  const sk = Math.min(1, Math.max(0, (tIntro - 0.15) / 3.7));
+  tree.update(tIntro, currentColor());
+  // 星星随螺旋光带螺旋上升到树顶（4 圈，减慢）
+  const sk = Math.min(1, Math.max(0, (tIntro - 0.15) / 5.5));
   const se = sk * sk * (3 - 2 * sk);
-  star.group.position.y = STAR_Y_START + (STAR_Y_END - STAR_Y_START) * se;
+  const sAngle = se * STAR_TURNS * Math.PI * 2;
+  const sR = STAR_R * Math.pow(1 - se, 0.92) * 0.9;
+  const sY = STAR_Y_START + (STAR_Y_END - STAR_Y_START) * se;
+  star.group.position.set(
+    Math.cos(sAngle) * sR,
+    sY,
+    Math.sin(sAngle) * sR
+  );
 
-  star.update(tEnv, camera);
-  garland.update(tIntro);
+  // 到顶后：绕垂直轴匀速缓慢自转（纯时间驱动，不随视角/拖动改变）
+  const spinT = tIntro - STAR_SPIN_DELAY;
+  if (spinT <= 0) {
+    star.update(tEnv, camera);           // 上升途中：billboard 朝向相机
+  } else {
+    if (starYawBase === null) {
+      starYawBase = Math.atan2(camera.position.x, camera.position.z);
+    }
+    star.group.rotation.set(0, starYawBase + spinT * STAR_SPIN_SPEED, 0);
+    star.update(tEnv, null);             // 到顶后：纯自转，不再 billboard
+  }
+  garland.update(tIntro, se);   // 光带绕树，星星扫过时点亮（se = 上升进度）
+
+  // 献词粒子字：星星到顶后开始，粒子从星星处汇聚成字
+  const titleP = Math.min(1, Math.max(0, (tIntro - TITLE_START) / TITLE_DUR));
+  titleParticles.update(tEnv, titleP);
   balls.update(tIntro, camera);
   snowflakes.update(tIntro);
   groundRings.update(tEnv);
   snow.update(tEnv);
+  snowpack.update(tEnv);
+  sky.update(tEnv);
   fireworks.update(tEnv);
 
   postfx.render();
@@ -315,6 +385,7 @@ function onResize() {
   renderer.setSize(w, h, false);
   postfx.setSize(w, h);
   updatePixelScale();
+  titleParticles.setLayout(w, h, renderer.getPixelRatio());
 }
 window.addEventListener('resize', onResize);
 
@@ -324,7 +395,7 @@ canvas.style.cursor = 'grab';
 requestAnimationFrame(() => {
   requestAnimationFrame(() => {
     document.getElementById('loader').classList.add('hide');
-    if (titleEl) titleEl.classList.add('show');
+    // 献词改由粒子汇聚呈现（#title 仅保留作文本备份，不再显示）
     const hint = document.getElementById('hint');
     if (hint) {
       hint.classList.add('show');

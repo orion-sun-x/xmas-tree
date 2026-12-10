@@ -72,18 +72,18 @@ void main() {
     p.y -= 1.7 * k * k;
 
     alpha = 1.0 - k;
-    alpha *= alpha * alpha;
+    alpha *= alpha;
     alpha *= smoothstep(0.0, 0.06, k);
 
     // 尾巴越靠后越暗，末端自然消失，不会拖成一条硬边
-    alpha *= max(0.0, 1.0 - aTail * 0.105);
+    alpha *= max(0.0, 1.0 - aTail * 0.025);
   }
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
 
-  // 拖尾副本略小，形成"头大尾细"的收束感
-  gl_PointSize = max(1.0, aSize * (1.0 - aTail * 0.075) * uPixelScale / -mv.z);
+  // 拖尾副本略小，形成"头大尾细"的收束感（尾部别收太狠，避免虚线）
+  gl_PointSize = max(1.0, aSize * (1.0 - aTail * 0.012) * uPixelScale / -mv.z);
 
   vColor = aColor;
   vAlpha = alpha;
@@ -98,13 +98,15 @@ varying float vAlpha;
 
 void main() {
   vec2 uv = gl_PointCoord - 0.5;
-  float d2 = dot(uv, uv) * 4.0;
-  if (d2 > 1.0) discard;
+  float d2 = dot(uv, uv);
+  if (d2 > 0.25) discard;
 
-  float a = 1.0 - d2;
+  // 软圆点：靠 tailDt 加密让相邻点重叠，自然连成连续的拖尾
+  float d = sqrt(d2) * 2.0;
+  float a = 1.0 - smoothstep(0.0, 1.0, d);
   a *= a;
 
-  gl_FragColor = vec4(vColor * (1.0 + a * 1.8), a * vAlpha);
+  gl_FragColor = vec4(vColor * (1.0 + a * 1.15), a * vAlpha);
 }
 `;
 
@@ -174,7 +176,7 @@ export function createFireworks(seed, cfg, density = 1) {
       const cb = tmp.b * shade;
 
       const speed = rng.range(1.4, 3.4);
-      const size = rng.range(0.024, 0.056);
+      const size = rng.range(0.06, 0.10);
       const phase = t0;
 
       // 同一颗火种复制 copies 份，aTail 决定它在拖尾里的位置
@@ -285,7 +287,7 @@ export function createFireworks(seed, cfg, density = 1) {
     const start = totalLoop + slot * clickStride;
     const now = uniforms.uTime.value;
 
-    slotColor.setHSL(rng.f(), 0.92, 0.62);
+    slotColor.setHex(palette[Math.floor(rng.f() * palette.length)]);
 
     let k = start;
     for (let i = 0; i < clickPer; i++) {
@@ -298,9 +300,9 @@ export function createFireworks(seed, cfg, density = 1) {
       const dy = u;
       const dz = Math.sin(th) * rr;
 
-      const shade = 0.75 + 0.25 * rng.f();
-      const speed = rng.range(1.6, 3.8);
-      const size = rng.range(0.030, 0.068);
+      const shade = 0.72 + 0.28 * rng.f();
+      const speed = rng.range(1.4, 3.4);
+      const size = rng.range(0.06, 0.10);
 
       for (let tl = 0; tl < copies; tl++) {
         attrs.aBurst.setXYZ(k, worldPos.x, worldPos.y, worldPos.z);

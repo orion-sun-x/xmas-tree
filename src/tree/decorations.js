@@ -44,7 +44,7 @@ void main() {
   float tw = 0.78 + 0.22 * sin(uTime * 1.9 + aSeed * 30.0);
 
   // 接近树尖时淡出，避免顶部糊成一团金光
-  float topFade = 1.0 - 0.82 * smoothstep(3.5, 5.5, position.y);
+  float topFade = 1.0 - 0.82 * smoothstep(2.5, 4.0, position.y);
 
   vColor = aColor;
   vAlpha = tw * g * topFade;
@@ -59,14 +59,18 @@ varying float vAlpha;
 
 void main() {
   vec2 uv = gl_PointCoord - 0.5;
-  float d2 = dot(uv, uv);
-  if (d2 > 0.25) discard;
+  vec2 d = uv * 2.0;          // -1 ~ 1
+  float r = length(d);
+  if (r > 1.0) discard;
 
-  float d = sqrt(d2) * 2.0;
-  float a = 1.0 - smoothstep(0.15, 1.0, d);
-  a = pow(a, 1.25);
+  // 发光粒子：亮核 + 光晕 + 星芒（参考星光圣诞树 pass1，不做实感灯珠）
+  float core = exp(-r * r * 16.0) * 0.9;
+  float glow = exp(-r * r * 4.0) * 0.25 * (1.0 - smoothstep(0.7, 1.0, r));
+  float ray = exp(-min(abs(d.x), abs(d.y)) * 40.0 - r * 4.0) * 0.32;
+  vec3 c = mix(vColor, vec3(1.0, 0.97, 0.85), core * 0.45);
+  float a = (core + glow + ray) * vAlpha;
 
-  gl_FragColor = vec4(vColor * (1.0 + a * 1.45), a * vAlpha);
+  gl_FragColor = vec4(c * (1.0 + core * 0.6), a);
 }
 `;
 
@@ -86,7 +90,8 @@ function makeMaterial(uniforms) {
 }
 
 /* =========================================================
-   金色螺旋灯串
+   黄色螺旋光带：完全照飘雪粒子的做法（小软圆点），只换成黄色，
+   沿螺旋绕树 2.5 圈分布，星星扫过时点亮，粒子缓慢呼吸。
    ========================================================= */
 export function createGarland(seed, treeCfg, density = 1) {
   const rng = new Rng(seed ^ 0x9e37);
@@ -94,65 +99,106 @@ export function createGarland(seed, treeCfg, density = 1) {
   const R = treeCfg.radius;
 
   const pos = [];
-  const sizes = [];
+  const trailT = [];
   const seeds = [];
-  const births = [];
-  const colors = [];
+  const sizes = [];
 
-  const turns = 6.4;
-  const count = Math.round(3100 * density);
+  const turns = 2.5;
+  const hStart = 0.16;
+  const count = Math.round(1120 * density);
 
-  const cWarm = new THREE.Color(0xffc85c);
-  const cHot = new THREE.Color(0xfffbe8);
-  const tmp = new THREE.Color();
+  // 按当地周长加权选高度：顶部圈短少撒，整体亮度均匀
+  const pickT = () => {
+    for (;;) {
+      const t = rng.f();
+      const hN = hStart + t * (0.96 - hStart);
+      if (rng.f() < Math.pow(1 - hN, 0.92) + 0.08) return t;
+    }
+  };
 
   for (let i = 0; i < count; i++) {
-    const t = Math.pow(i / count, 1.30);
-
-    // 高度从树底到树顶，留一点余量
-    const hN = t * 0.96;
-    const y = 0.16 + hN * (H - 0.16) * 0.94;
-
-    const ang = t * turns * TAU;
-
-    // 贴在树表面偏外一点，避免被针叶埋掉
-    const r = radiusAt(hN, R) * 0.965 + 0.02;
-
-    // 灯串本身的粗细
-    const jitter = 0.012;
+    const t = pickT();
+    const hN = hStart + t * (0.96 - hStart);
+    const y = 0.34 + hN * (H - 0.34) * 0.94;
+    const ang = t * turns * TAU + rng.range(-0.16, 0.16);
+    const r = radiusAt(hN, R) * 0.965 + 0.02 + rng.range(0, 0.10);
 
     pos.push(
-      Math.cos(ang) * r + rng.range(-jitter, jitter),
-      y + rng.range(-jitter, jitter),
-      Math.sin(ang) * r + rng.range(-jitter, jitter)
+      Math.cos(ang) * r,
+      y + rng.range(-0.06, 0.06),
+      Math.sin(ang) * r
     );
-
-    // 大部分是细线，少数是亮灯珠
-    const isBulb = rng.f() > 0.87;
-    sizes.push(isBulb ? rng.range(0.032, 0.054) : rng.range(0.010, 0.020));
-
+    trailT.push(hN / 0.96);
     seeds.push(rng.f());
-    // 用螺旋参数 t（0=底 1=顶）做时间轴，灯带就会沿螺旋线从下往上扫过
-    births.push(4.05 + t * 2.10 + rng.f() * 0.05);
-
-    tmp.copy(cWarm).lerp(cHot, isBulb ? rng.range(0.5, 1.0) : rng.range(0.0, 0.5));
-    colors.push(tmp.r, tmp.g, tmp.b);
+    sizes.push(rng.range(0.03, 0.09));     // 粒子大小 ×2
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(sizes, 1));
+  geo.setAttribute('aTrailT', new THREE.Float32BufferAttribute(trailT, 1));
   geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
-  geo.setAttribute('aBirth', new THREE.Float32BufferAttribute(births, 1));
-  geo.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(sizes, 1));
   geo.computeBoundingSphere();
+
+  const garlandVertexShader = /* glsl */ `
+attribute float aTrailT;
+attribute float aSeed;
+attribute float aSize;
+
+uniform float uTime;
+uniform float uPixelScale;
+uniform float uProgress;
+
+varying float vAlpha;
+
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = max(1.0, aSize * uPixelScale / -mv.z);
+
+  // 星星扫过（进度超过本粒子高度）才点亮
+  float lit = smoothstep(aTrailT - 0.02, aTrailT + 0.02, uProgress);
+
+  // 呼吸（和飘雪同款明暗起伏）
+  vAlpha = lit * (0.5 + 0.5 * sin(uTime * 1.1 + aSeed * 40.0));
+}
+`;
+
+  const garlandFragmentShader = /* glsl */ `
+precision highp float;
+
+varying float vAlpha;
+
+void main() {
+  vec2 uv = gl_PointCoord - 0.5;
+  float d2 = dot(uv, uv);
+  if (d2 > 0.25) discard;
+
+  // 和飘雪同款小软圆点，只是黄色
+  float d = sqrt(d2) * 2.0;
+  float a = 1.0 - smoothstep(0.1, 1.0, d);
+  a *= a;
+
+  gl_FragColor = vec4(vec3(1.0, 0.82, 0.40) * (1.0 + a * 0.6), a * vAlpha * 0.75);
+}
+`;
 
   const uniforms = {
     uTime: { value: 0 },
     uPixelScale: { value: 1000 },
+    uProgress: { value: 0 },
   };
 
-  const points = new THREE.Points(geo, makeMaterial(uniforms));
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: garlandVertexShader,
+    fragmentShader: garlandFragmentShader,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,   // 和飘雪一致
+  });
+
+  const points = new THREE.Points(geo, material);
   points.frustumCulled = false;
 
   return {
@@ -161,8 +207,9 @@ export function createGarland(seed, treeCfg, density = 1) {
     setPixelScale(v) {
       uniforms.uPixelScale.value = v;
     },
-    update(t) {
+    update(t, progress) {
       uniforms.uTime.value = t;
+      uniforms.uProgress.value = progress;
     },
   };
 }

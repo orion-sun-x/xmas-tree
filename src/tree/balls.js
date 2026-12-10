@@ -91,14 +91,14 @@ void main() {
   env += vec3(1.0, 0.985, 0.94) * sparkleMask * blink * 1.9;
 
   // ---------- 彩色水银 ----------
-  vec3 tint = mix(vec3(1.0), vColor * 1.85, 0.74);
+  vec3 tint = mix(vec3(1.0), vColor * 2.8, 0.95);
   vec3 col = env * tint;
 
   // ---------- 镜片之间的缝 ----------
   vec2 f = fract(g);
   float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
   float seam = smoothstep(0.0, 0.075, edge);
-  col *= 0.30 + 0.70 * seam;
+  col *= 0.22 + 0.78 * seam;
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -142,10 +142,10 @@ export function createBalls(seed, treeCfg, opts) {
 
     // 位置压在树面略内侧，看起来是"嵌在枝叶里"而不是浮在表面
     const rSurf = radiusAt(hN, R);
-    const r = rSurf * rng.range(0.78, 0.93);
+    const r = rSurf * rng.range(0.86, 1.0);
     const y = baseY + hN * (H - baseY - 0.25);
 
-    const ballR = rng.range(0.052, 0.088);
+    const ballR = rng.range(0.040, 0.070);
 
     dummy.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
     dummy.scale.setScalar(ballR);

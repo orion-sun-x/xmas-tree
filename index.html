@@ -13,7 +13,12 @@
     font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  #scene { display: block; width: 100%; height: 100%; }
+  #scene {
+    display: block; width: 100%; height: 100%;
+    touch-action: none;              /* 关键：禁用手机默认滚动/缩放手势，拖拽才能跟手 */
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
 
   #loader {
     position: absolute; inset: 0; z-index: 20;
@@ -102,6 +107,8 @@
   }
   .sw:hover { opacity: 0.8; }
   .sw.active { opacity: 1; box-shadow: 0 0 0 2px rgba(10, 20, 24, 0.9), 0 0 0 3px var(--c); }
+  label.sw { display: inline-block; position: relative; cursor: pointer; overflow: hidden; }
+  #palette-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; margin: 0; }
 
   .toggle {
     width: 34px; height: 19px; border-radius: 19px; padding: 0;
@@ -116,6 +123,22 @@
   }
   .toggle.active { background: rgba(70, 200, 150, 0.42); }
   .toggle.active i { transform: translateX(15px); background: #a9f3d0; }
+
+  .reset-btn {
+    width: 100%; padding: 6px 0; margin-top: 1px;
+    border-radius: 8px; cursor: pointer;
+    border: 1px solid rgba(150, 215, 205, 0.20);
+    background: rgba(140, 175, 170, 0.10);
+    color: rgba(200, 232, 226, 0.72);
+    font-family: inherit; font-size: 11px; letter-spacing: 0.16em;
+    transition: background 0.25s, color 0.25s, border-color 0.25s, transform 0.15s;
+  }
+  .reset-btn:hover {
+    background: rgba(140, 175, 170, 0.20);
+    color: rgba(222, 246, 241, 0.95);
+    border-color: rgba(150, 215, 205, 0.40);
+  }
+  .reset-btn:active { transform: scale(0.97); }
 
   #opt-bloom {
     -webkit-appearance: none; appearance: none;
@@ -137,6 +160,7 @@
     #panel .plabel { display: none; }
     #panel .prow:nth-child(2),
     #panel .prow:nth-child(3) { display: none; }
+    .reset-btn { font-size: 10px; letter-spacing: 0.04em; padding: 6px 4px; margin-top: 7px; white-space: nowrap; }
     #panel .swatches { gap: 9px; }
     #panel .sw { width: 18px; height: 18px; }
   }
@@ -237,6 +261,12 @@
   #bgm-toggle .mute-line { opacity: 0; transition: opacity 0.25s; }
   #bgm-toggle.muted .wave, #bgm-toggle.muted .wave2 { opacity: 0; }
   #bgm-toggle.muted .mute-line { opacity: 1; }
+  /* 自动播放被浏览器拦下时，按钮轻微呼吸提示点一下 */
+  @keyframes bgmHint {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(169, 243, 208, 0); }
+    50% { box-shadow: 0 0 0 7px rgba(169, 243, 208, 0.16); }
+  }
+  #bgm-toggle.hint { animation: bgmHint 2.4s ease-in-out infinite; }
 </style>
 <script type="importmap">
 {
@@ -273,10 +303,9 @@
       <div class="prow">
         <span class="plabel">配色</span>
         <div class="swatches">
-          <button class="sw active" data-palette="festive" style="--c:#2fe08a" title="圣诞绿"></button>
-          <button class="sw" data-palette="ice" style="--c:#7ec8ff" title="冰雪蓝"></button>
-          <button class="sw" data-palette="gold" style="--c:#ffc76b" title="香槟金"></button>
-          <button class="sw" data-palette="rose" style="--c:#ff8fb4" title="玫瑰粉"></button>
+          <label class="sw active" id="palette-swatch" style="--c:#21ba3d" title="点击选择配色">
+            <input type="color" id="palette-picker" value="#21ba3d" />
+          </label>
         </div>
       </div>
       <div class="prow">
@@ -285,7 +314,10 @@
       </div>
       <div class="prow">
         <span class="plabel">辉光</span>
-        <input id="opt-bloom" type="range" min="0" max="1.4" step="0.05" value="0.5" />
+        <input id="opt-bloom" type="range" min="0" max="1.4" step="0.02" value="0.38" />
+      </div>
+      <div class="prow">
+        <button id="opt-reset" class="reset-btn" title="配色 / 自转 / 辉光 恢复初始">恢复默认</button>
       </div>
     </div>
   </div>
@@ -331,10 +363,86 @@
       var btn = document.getElementById('gate-btn');
       var msg = document.getElementById('gate-msg');
 
-      if (sessionStorage.getItem('xmas-unlocked') === '1') {
-        gate.classList.add('hide');
-        notifyStart();
-        return;
+      /* ---------- 背景音乐（必须在解锁判断之前初始化） ---------- */
+      var bgm = document.getElementById('bgm');
+      var bgmBtn = document.getElementById('bgm-toggle');
+      var BGM_VOL = 0.55;
+      var MUTED_KEY = 'xmas-bgm-muted';
+      var bgmMuted = localStorage.getItem(MUTED_KEY) === '1';  // 用户主动关过就不再自动响
+      var needGesture = false;   // 自动播放被浏览器拦下，等第一次交互补播
+      var fadeTimer = null;
+
+      function syncBgmBtn() {
+        if (!bgmBtn) return;
+        var off = bgmMuted || !bgm || bgm.paused;
+        bgmBtn.classList.toggle('muted', off);
+        bgmBtn.classList.toggle('hint', needGesture && !bgmMuted);
+      }
+
+      // 用 setInterval 而不是 requestAnimationFrame：后台标签页 rAF 会停，音量就升不上去
+      function fadeInBgm() {
+        if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
+        if (!bgm) return;
+        bgm.volume = 0;
+        fadeTimer = setInterval(function () {
+          if (!bgm || bgm.paused) {
+            clearInterval(fadeTimer); fadeTimer = null; return;
+          }
+          bgm.volume = Math.min(BGM_VOL, bgm.volume + 0.03);
+          if (bgm.volume >= BGM_VOL) {
+            clearInterval(fadeTimer); fadeTimer = null;
+          }
+        }, 60);
+      }
+
+      function playBgm() {
+        if (!bgm || bgmMuted) { syncBgmBtn(); return; }
+        var p = null;
+        try { p = bgm.play(); } catch (err) { p = null; }
+        if (p && p.then) {
+          p.then(function () {
+            needGesture = false;
+            syncBgmBtn();
+            fadeInBgm();
+          }).catch(function () {
+            // 没有用户手势时浏览器会拒绝播放：标记一下，等首次交互补上
+            needGesture = true;
+            syncBgmBtn();
+          });
+        } else {
+          needGesture = false;
+          syncBgmBtn();
+          fadeInBgm();
+        }
+      }
+
+      // 任意一次点击 / 触摸 / 按键，把被拦下的音乐补播
+      ['pointerdown', 'touchstart', 'keydown'].forEach(function (ev) {
+        window.addEventListener(ev, function () {
+          if (needGesture && bgm && bgm.paused) playBgm();
+        }, { passive: true });
+      });
+
+      if (bgm) {
+        bgm.addEventListener('play', syncBgmBtn);
+        bgm.addEventListener('pause', syncBgmBtn);
+        bgm.addEventListener('canplay', syncBgmBtn);
+      }
+
+      if (bgmBtn) {
+        bgmBtn.addEventListener('click', function () {
+          if (!bgm) return;
+          if (bgm.paused) {
+            bgmMuted = false;
+            localStorage.setItem(MUTED_KEY, '0');
+            playBgm();
+          } else {
+            bgmMuted = true;
+            localStorage.setItem(MUTED_KEY, '1');
+            bgm.pause();
+          }
+          syncBgmBtn();
+        });
       }
 
       function notifyStart() {
@@ -343,42 +451,11 @@
         playBgm();
       }
 
-      /* ---------- 背景音乐：解锁后渐入播放 ---------- */
-      var bgm = document.getElementById('bgm');
-      var bgmBtn = document.getElementById('bgm-toggle');
-      var BGM_VOL = 0.55;
-
-      function playBgm() {
-        if (!bgm) return;
-        bgm.volume = 0;
-        function start() {
-          bgm.play().then(function () {
-            var v = 0;
-            (function step() {
-              v = Math.min(BGM_VOL, v + 0.025);
-              bgm.volume = v;
-              if (v < BGM_VOL) requestAnimationFrame(step);
-            })();
-          }).catch(function () {});
-        }
-        // 音频没缓冲够就先等，避免边播边下导致一卡一卡
-        if (bgm.readyState >= 3) {
-          start();
-        } else {
-          bgm.addEventListener('canplay', start, { once: true });
-        }
-      }
-
-      if (bgmBtn) {
-        bgmBtn.addEventListener('click', function () {
-          if (bgm.paused) {
-            playBgm();
-            bgmBtn.classList.remove('muted');
-          } else {
-            bgm.pause();
-            bgmBtn.classList.add('muted');
-          }
-        });
+      // 刷新后仍处于已解锁状态：此时没有用户手势，play() 会被拒 → 挂起等首次交互
+      if (sessionStorage.getItem('xmas-unlocked') === '1') {
+        gate.classList.add('hide');
+        notifyStart();
+        return;
       }
 
       function hex(buf) {
