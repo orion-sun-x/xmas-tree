@@ -1,18 +1,18 @@
 import * as THREE from 'three';
 // 版本参数用于破除浏览器/CDN 缓存：改了代码就把 V 加一，避免手机拿到旧模块
-import { CONFIG } from './config.js?v=20261210c';
-import { damp } from './util.js?v=20261210c';
-import { createNeedles } from './tree/needles.js?v=20261210c';
-import { createStar } from './tree/star.js?v=20261210c';
-import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261210c';
-import { createBalls } from './tree/balls.js?v=20261210c';
-import { createGroundRings } from './env/ground.js?v=20261210c';
-import { createSky } from './env/sky.js?v=20261210c';
-import { createSnow } from './env/snow.js?v=20261210c';
-import { createSnowpack } from './env/snowpack.js?v=20261210c';
-import { createFireworks } from './env/fireworks.js?v=20261210c';
-import { createPostFX } from './postfx.js?v=20261210c';
-import { createTitleParticles } from './ui/titleParticles.js?v=20261210c';
+import { CONFIG } from './config.js?v=20261211a';
+import { damp } from './util.js?v=20261211a';
+import { createNeedles } from './tree/needles.js?v=20261211a';
+import { createStar } from './tree/star.js?v=20261211a';
+import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261211a';
+import { createBalls } from './tree/balls.js?v=20261211a';
+import { createGroundRings } from './env/ground.js?v=20261211a';
+import { createSky } from './env/sky.js?v=20261211a';
+import { createSnow } from './env/snow.js?v=20261211a';
+import { createSnowpack } from './env/snowpack.js?v=20261211a';
+import { createFireworks } from './env/fireworks.js?v=20261211a';
+import { createPostFX } from './postfx.js?v=20261211a';
+import { createTitleParticles } from './ui/titleParticles.js?v=20261211a';
 
 /* ==================== 渲染器 ==================== */
 const canvas = document.getElementById('scene');
@@ -364,7 +364,30 @@ if (resetBtn) {
 let lastMs = 0;
 let fpsAcc = 0;
 let fpsCount = 0;
-let degraded = false;
+
+/* ---------- 画质自适应 ----------
+ * 掉帧时**不再一刀砍到 dpr=1**（那会让整屏和献词明显发糊），
+ * 只降一档到 75%，且像素比有 1.5 的下限；帧率回升会自动还原。 */
+const QUALITY_SCALES = [1, 0.75];
+let qualityIdx = 0;
+let recoverStreak = 0;
+
+function baseDpr() {
+  return Math.min(window.devicePixelRatio || 1, CONFIG.render.maxPixelRatio);
+}
+
+function currentDpr() {
+  const base = baseDpr();
+  return Math.min(base, Math.max(1.5, base * QUALITY_SCALES[qualityIdx]));
+}
+
+function applyQuality() {
+  renderer.setPixelRatio(currentDpr());
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  postfx.setSize(window.innerWidth, window.innerHeight);
+  updatePixelScale();
+  titleParticles.setLayout(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
+}
 
 /* ==================== 开场动画时钟 ====================
  * 解锁前冻结在 0：树不生长、星星不升空、装饰不出现，
@@ -432,20 +455,28 @@ function frame(ms) {
   renderer.render(hudScene, camera);
   renderer.autoClear = true;
 
-  // ---------- 性能兜底：持续掉帧就把设备像素比降到 1 ----------
-  if (!degraded) {
-    fpsAcc += 1 / Math.max(dt, 0.001);
-    fpsCount++;
-    if (fpsCount >= 120) {
-      const avg = fpsAcc / fpsCount;
-      fpsAcc = 0;
-      fpsCount = 0;
-      if (avg < 38 && renderer.getPixelRatio() > 1) {
-        renderer.setPixelRatio(1);
-        postfx.setSize(window.innerWidth, window.innerHeight);
-        updatePixelScale();
-        degraded = true;
+  // ---------- 画质自适应：掉帧只降一档（75%），回升自动还原 ----------
+  fpsAcc += 1 / Math.max(dt, 0.001);
+  fpsCount++;
+  if (fpsCount >= 120) {
+    const avg = fpsAcc / fpsCount;
+    fpsAcc = 0;
+    fpsCount = 0;
+
+    if (avg < 40 && qualityIdx < QUALITY_SCALES.length - 1) {
+      qualityIdx++;
+      recoverStreak = 0;
+      applyQuality();
+    } else if (avg > 55 && qualityIdx > 0) {
+      // 连续 3 次统计窗口都回升才加质量，避免来回抖
+      recoverStreak++;
+      if (recoverStreak >= 3) {
+        qualityIdx--;
+        recoverStreak = 0;
+        applyQuality();
       }
+    } else {
+      recoverStreak = 0;
     }
   }
 }
@@ -458,9 +489,7 @@ function onResize() {
   const h = window.innerHeight;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(
-    Math.min(window.devicePixelRatio || 1, degraded ? 1 : CONFIG.render.maxPixelRatio)
-  );
+  renderer.setPixelRatio(currentDpr());
   renderer.setSize(w, h, false);
   postfx.setSize(w, h);
   updatePixelScale();
@@ -484,4 +513,15 @@ requestAnimationFrame(() => {
   });
 });
 
-window.__dbg = { scene, camera, renderer, postfx, cam, THREE, tree, fireworks };
+window.__dbg = {
+  scene, camera, renderer, postfx, cam, THREE, tree, fireworks,
+  // 画质档位调试：setQuality(0|1)，getQuality() 看当前像素比
+  setQuality(i) {
+    qualityIdx = Math.max(0, Math.min(QUALITY_SCALES.length - 1, i));
+    applyQuality();
+    return currentDpr();
+  },
+  getQuality() {
+    return { idx: qualityIdx, dpr: +currentDpr().toFixed(2), base: baseDpr() };
+  },
+};
