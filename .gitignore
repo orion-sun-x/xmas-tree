@@ -12,3 +12,5 @@ probe.py
 measure.py
 verify.py
 verify2.py
+verify3.py
+verify_online.py

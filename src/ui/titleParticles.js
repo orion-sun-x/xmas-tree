@@ -102,6 +102,12 @@ function paintDedication() {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
 
+  // 每行的「排版宽度」（含末尾字距，与 DOM 元素的 offsetWidth 同口径）。
+  // 积雪层要靠它把画布坐标换算到 DOM 真字的实际横坐标 —— 不同手机浏览器
+  // 命中的字体族不一样（Georgia 有/没有），同一段文字的实际宽度会差几个百分点，
+  // 用固定 k 换算的话越往右错得越多。
+  const widths = {};
+
   // ① 献词：SXR ♡ WLL（斜体衬线 + 字距，♡ 用粉色且略大）
   // ♡ 两侧间距要一致：SXR→♡ = 9(字距) + 10(间隔)，♡→WLL 也给 9+10
   // 字距一律换算成 px 与 CSS 的 em 对齐：44px × 0.205em = 9.02px
@@ -114,12 +120,12 @@ function paintDedication() {
   x = drawTracked(ctx, '♡', x + 10, 56, 9.02);
   ctx.font = `italic 44px ${FAMILY}`;
   ctx.fillStyle = GOLD;
-  drawTracked(ctx, 'WLL', x + 10, 56, 9.02);
+  widths[44] = drawTracked(ctx, 'WLL', x + 10, 56, 9.02);
 
   // ② 主标题（CSS letter-spacing 0.004em × 96px = 0.384px，逐字补上）
   ctx.font = `italic 96px ${FAMILY}`;
   ctx.fillStyle = GOLD;
-  drawTracked(ctx, 'Merry Christmas', 0, 176, 0.384);
+  widths[96] = drawTracked(ctx, 'Merry Christmas', 0, 176, 0.384);
 
   // ③ 分隔线（左侧亮、向右渐隐）
   const grad = ctx.createLinearGradient(0, 0, 640, 0);
@@ -133,8 +139,9 @@ function paintDedication() {
   // 老式数字（2/6 有上下伸部），宽度与高度都不同 —— 这正是 2026 积雪错位的原因
   ctx.font = `40px ${FAMILY}`;
   ctx.fillStyle = GOLD;                       // 与其他行同色，不做额外提亮
-  drawTracked(ctx, '圣诞快乐 · 2026', 0, 334, 12);
+  widths[40] = drawTracked(ctx, '圣诞快乐 · 2026', 0, 334, 12);
 
+  cv.rowWidths = widths;
   return cv;
 }
 
@@ -359,6 +366,8 @@ export function createTitleParticles(seed = 2026) {
       topPx: top * h - minY * k,
       leftPct: ((left * w - minX * k) / w) * 100,
       topPct: ((top * h - minY * k) / h) * 100,
+      // 各行在画布里的排版宽度（画布 px，从 x=0 起算），供积雪层做水平校正
+      rows: Object.keys(cv.rowWidths).map((f) => ({ f: +f, cw: cv.rowWidths[f] })),
     };
   }
 

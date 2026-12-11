@@ -66,6 +66,7 @@ function buildGrains(seeds, rng) {
         // 底层的柔边也提亮：0.34 的淡雾在字顶过渡带看着像一条缝
         h: base ? 0.34 + 0.16 * big : 0.34,
         cool: rng.f(),
+        f: s.f,          // 所属行（字号），绘制时用它查该行的水平映射
         // 出现顺序 = 高度顺序 + 本列相位（同层内再错开一点，避免整层齐刷刷冒出来）
         th: Math.min(0.995, (layer + rng.f() * 0.5 + phaseNow) / LAYERS),
       });
@@ -101,6 +102,16 @@ export function createSnowCover(seeds, seed = 2026) {
   let released = 0;         // 已经画出来的雪粒数
   let cover = 0;            // 当前积雪程度 0~1（resize 后按它重绘）
 
+  /**
+   * 每行「画布坐标 → 屏幕横坐标」的换算表（按字号 f 索引）。
+   *
+   * 不能直接用统一的 k：手机浏览器没有 Georgia / 宋体时会回退到别的字族，
+   * 同一串字的实际宽度和画布里量出来的不一致，用固定 k 会让雪的横坐标
+   * 按比例地越错越多（右端最明显）。这里改成用 DOM 实测的 left/宽度做线性映射，
+   * 字体换成什么都能跟住真字。
+   */
+  const rowMap = new Map();
+
   const TINT_STEPS = 3;     // 雪色 232/244/255 三档
   const ALPHA_STEPS = 8;    // 透明度八档
 
@@ -125,7 +136,9 @@ export function createSnowCover(seeds, seed = 2026) {
       const ab = Math.min(ALPHA_STEPS - 1, Math.floor(g.a * ALPHA_STEPS));
       const hb = g.h > 0.4 ? 1 : 0;
       const key = tb * 100 + ab * 2 + hb;
-      const x = (ox + g.x * k) * dpr;
+      // 横坐标：优先用本行 DOM 实测的位置/宽度换算，没有就退回统一 k
+      const m = rowMap.get(g.f);
+      const x = (m ? m.x0 + g.x * m.s : ox + g.x * k) * dpr;
       const y = (oy + g.y * k) * dpr;
       const r = Math.max(0.20, g.r * k) * dpr;
       let h = halo.get(key);
@@ -196,6 +209,16 @@ export function createSnowCover(seeds, seed = 2026) {
       k = layout.k;
       ox = layout.leftPx;
       oy = layout.topPx;
+
+      // 每行的水平映射：DOM 实测 left/宽度 ÷ 画布排版宽度（都含末尾字距，同口径）
+      rowMap.clear();
+      if (layout.rows) {
+        for (const row of layout.rows) {
+          if (!(row.width > 0) || !(row.cw > 0)) continue;
+          rowMap.set(row.f, { x0: row.left, s: row.width / row.cw });
+        }
+      }
+
       clearAll();
       if (cover > 0) fillTo(cover);
     },

@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 // 版本参数用于破除浏览器/CDN 缓存：改了代码就把 V 加一，避免手机拿到旧模块
-import { CONFIG } from './config.js?v=20261211k';
-import { damp } from './util.js?v=20261211k';
-import { createNeedles } from './tree/needles.js?v=20261211k';
-import { createStar } from './tree/star.js?v=20261211k';
-import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261211k';
-import { createBalls } from './tree/balls.js?v=20261211k';
-import { createGroundRings } from './env/ground.js?v=20261211k';
-import { createSky } from './env/sky.js?v=20261211k';
-import { createSnow } from './env/snow.js?v=20261211k';
-import { createSnowpack } from './env/snowpack.js?v=20261211k';
-import { createFireworks } from './env/fireworks.js?v=20261211k';
-import { createPostFX } from './postfx.js?v=20261211k';
-import { createTitleParticles } from './ui/titleParticles.js?v=20261211k';
-import { createSnowCover } from './ui/snowCover.js?v=20261211k';
+import { CONFIG } from './config.js?v=20261211l';
+import { damp } from './util.js?v=20261211l';
+import { createNeedles } from './tree/needles.js?v=20261211l';
+import { createStar } from './tree/star.js?v=20261211l';
+import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261211l';
+import { createBalls } from './tree/balls.js?v=20261211l';
+import { createGroundRings } from './env/ground.js?v=20261211l';
+import { createSky } from './env/sky.js?v=20261211l';
+import { createSnow } from './env/snow.js?v=20261211l';
+import { createSnowpack } from './env/snowpack.js?v=20261211l';
+import { createFireworks } from './env/fireworks.js?v=20261211l';
+import { createPostFX } from './postfx.js?v=20261211l';
+import { createTitleParticles } from './ui/titleParticles.js?v=20261211l';
+import { createSnowCover } from './ui/snowCover.js?v=20261211l';
 
 /* ==================== 渲染器 ==================== */
 const canvas = document.getElementById('scene');
@@ -424,6 +424,22 @@ function layoutTitle(w, h) {
     titleEl.style.left = layout.leftPct.toFixed(3) + '%';
     titleEl.style.top = layout.topPct.toFixed(3) + '%';
     titleEl.style.setProperty('--k', layout.k.toFixed(4));   // 无单位：CSS 里 calc(Npx * var(--k))
+
+    // 量出每行真字在屏幕上的实际 left / 宽度。
+    // 手机浏览器命中的字体族不一定相同（Georgia、宋体有的机型没有），
+    // 同一串字的实际宽度会差几个百分点 —— 积雪层按这个实测值换算横坐标，
+    // 就不会出现"越往右雪和字错得越多"的位移。
+    if (layout.rows) {
+      for (const row of layout.rows) {
+        const el = row.f === 96 ? titleEl.querySelector('h1')
+                 : row.f === 44 ? titleEl.querySelector('.dedication')
+                 : titleEl.querySelector('.credit');
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        row.left = r.left;
+        row.width = r.width;
+      }
+    }
   }
   if (snowCover) snowCover.setLayout(w, h, window.devicePixelRatio || 1, layout);
   return layout;

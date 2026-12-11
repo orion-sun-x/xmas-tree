@@ -12,6 +12,11 @@
   body {
     font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
+    /* 手机浏览器（尤其 Android 各家内置浏览器）会自作主张放大"看起来太小"的文字，
+       放大只作用于 DOM，积雪画布是按画布字号算的 —— 一旦放大，字变宽变高、雪就错位。
+       这里明确关掉文字自动缩放。 */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
   #scene {
     display: block; width: 100%; height: 100%;
@@ -446,7 +451,7 @@
       el.textContent = '异步错误：\n' + (e.reason && (e.reason.stack || e.reason.message) || e.reason);
     });
   </script>
-  <script type="module" src="./src/main.js?v=20261211k"></script>
+  <script type="module" src="./src/main.js?v=20261211l"></script>
   <script>
     (function () {
       var HASH = '9552e277ebcc7fa191292c6e900d94dfe6e837d8abf76a2da927d4530d2c8f69';
