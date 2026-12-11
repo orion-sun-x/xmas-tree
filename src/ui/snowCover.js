@@ -101,26 +101,73 @@ export function createSnowCover(seeds, seed = 2026) {
   let released = 0;         // 已经画出来的雪粒数
   let cover = 0;            // 当前积雪程度 0~1（resize 后按它重绘）
 
-  /** 画一颗雪粒：外圈柔边 + 内芯，避免看起来像硬像素点 */
-  function drawGrain(g) {
-    const x = (ox + g.x * k) * dpr;
-    const y = (oy + g.y * k) * dpr;
-    const r = Math.max(0.20, g.r * k) * dpr;
-    const tint = 232 + Math.round(g.cool * 23);      // 232~255（雪白到纯白）
+  const TINT_STEPS = 3;     // 雪色 232/244/255 三档
+  const ALPHA_STEPS = 8;    // 透明度八档
 
-    // 外圈：大一圈的淡雾，让雪粒边缘柔和不显硬（底层 h 更高，字顶过渡带才不至于发灰）
-    ctx.globalAlpha = g.a * (g.h || 0.34);
-    ctx.fillStyle = `rgb(${tint},${tint},${Math.min(255, tint + 12)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, r * 2.0, 0, TAU);
-    ctx.fill();
+  function tintOf(tb) {
+    return 232 + Math.round((tb / (TINT_STEPS - 1)) * 23);
+  }
 
-    // 内芯（稍微收细一点，整体更柔软）
-    ctx.globalAlpha = g.a;
-    ctx.fillStyle = `rgb(${tint + 8},${tint + 10},${Math.min(255, tint + 18)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, r * 0.85, 0, TAU);
-    ctx.fill();
+  /**
+   * 批量绘制 [from, to) 区间的雪粒。
+   *
+   * 逐颗 fill 在上万颗时是几十毫秒级的开销 —— 手机地址栏收放会让尺寸连变好几帧，
+   * 那时就会明显卡。这里把雪色/透明度/柔边量化成有限几档，同档合成一条 path 一次
+   * fill：原本 2 万次调用压到几十次，视觉上看不出差别。
+   */
+  function drawRange(from, to) {
+    if (to <= from) return;
+    const halo = new Map();
+    const core = new Map();
+    for (let i = from; i < to; i++) {
+      const g = grains[i];
+      const tb = Math.min(TINT_STEPS - 1, Math.floor(g.cool * TINT_STEPS));
+      const ab = Math.min(ALPHA_STEPS - 1, Math.floor(g.a * ALPHA_STEPS));
+      const hb = g.h > 0.4 ? 1 : 0;
+      const key = tb * 100 + ab * 2 + hb;
+      const x = (ox + g.x * k) * dpr;
+      const y = (oy + g.y * k) * dpr;
+      const r = Math.max(0.20, g.r * k) * dpr;
+      let h = halo.get(key);
+      if (!h) { h = []; halo.set(key, h); }
+      h.push(x, y, r);
+      let c = core.get(key);
+      if (!c) { c = []; core.set(key, c); }
+      c.push(x, y, r);
+    }
+
+    // 先把所有柔边铺完，再压内芯（半透明叠加，观感与逐颗绘制一致）
+    for (const [key, list] of halo) {
+      const tb = Math.floor(key / 100);
+      const ab = Math.floor((key % 100) / 2);
+      const hb = key % 2;
+      const tint = tintOf(tb);
+      ctx.globalAlpha = ((ab + 0.5) / ALPHA_STEPS) * (hb ? 0.50 : 0.34);
+      ctx.fillStyle = `rgb(${tint},${tint},${Math.min(255, tint + 12)})`;
+      ctx.beginPath();
+      for (let i = 0; i < list.length; i += 3) {
+        const x = list[i], y = list[i + 1], r = list[i + 2] * 2.0;
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, TAU);
+      }
+      ctx.fill();
+    }
+
+    for (const [key, list] of core) {
+      const tb = Math.floor(key / 100);
+      const ab = Math.floor((key % 100) / 2);
+      const tint = tintOf(tb);
+      ctx.globalAlpha = (ab + 0.5) / ALPHA_STEPS;
+      ctx.fillStyle = `rgb(${Math.min(255, tint + 8)},${Math.min(255, tint + 10)},${Math.min(255, tint + 18)})`;
+      ctx.beginPath();
+      for (let i = 0; i < list.length; i += 3) {
+        const x = list[i], y = list[i + 1], r = list[i + 2] * 0.85;
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, TAU);
+      }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   function clearAll() {
@@ -132,8 +179,7 @@ export function createSnowCover(seeds, seed = 2026) {
   /** 重新铺满到指定厚度（resize 后重绘用，一次性） */
   function fillTo(amount) {
     const target = Math.floor(grains.length * Math.min(1, Math.max(0, amount)));
-    ctx.globalAlpha = 1;
-    for (let i = 0; i < target; i++) drawGrain(grains[i]);
+    drawRange(0, target);
     released = target;
   }
 
@@ -161,9 +207,8 @@ export function createSnowCover(seeds, seed = 2026) {
       if (target <= released) return;
       // 每帧最多补 320 颗，避免某一帧突然堆积导致卡顿
       const upto = Math.min(target, released + 320);
-      for (let i = released; i < upto; i++) drawGrain(grains[i]);
+      drawRange(released, upto);
       released = upto;
-      ctx.globalAlpha = 1;
     },
 
     /** 调试/重建用 */

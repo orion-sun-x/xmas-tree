@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 // 版本参数用于破除浏览器/CDN 缓存：改了代码就把 V 加一，避免手机拿到旧模块
-import { CONFIG } from './config.js?v=20261211j';
-import { damp } from './util.js?v=20261211j';
-import { createNeedles } from './tree/needles.js?v=20261211j';
-import { createStar } from './tree/star.js?v=20261211j';
-import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261211j';
-import { createBalls } from './tree/balls.js?v=20261211j';
-import { createGroundRings } from './env/ground.js?v=20261211j';
-import { createSky } from './env/sky.js?v=20261211j';
-import { createSnow } from './env/snow.js?v=20261211j';
-import { createSnowpack } from './env/snowpack.js?v=20261211j';
-import { createFireworks } from './env/fireworks.js?v=20261211j';
-import { createPostFX } from './postfx.js?v=20261211j';
-import { createTitleParticles } from './ui/titleParticles.js?v=20261211j';
-import { createSnowCover } from './ui/snowCover.js?v=20261211j';
+import { CONFIG } from './config.js?v=20261211k';
+import { damp } from './util.js?v=20261211k';
+import { createNeedles } from './tree/needles.js?v=20261211k';
+import { createStar } from './tree/star.js?v=20261211k';
+import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261211k';
+import { createBalls } from './tree/balls.js?v=20261211k';
+import { createGroundRings } from './env/ground.js?v=20261211k';
+import { createSky } from './env/sky.js?v=20261211k';
+import { createSnow } from './env/snow.js?v=20261211k';
+import { createSnowpack } from './env/snowpack.js?v=20261211k';
+import { createFireworks } from './env/fireworks.js?v=20261211k';
+import { createPostFX } from './postfx.js?v=20261211k';
+import { createTitleParticles } from './ui/titleParticles.js?v=20261211k';
+import { createSnowCover } from './ui/snowCover.js?v=20261211k';
 
 /* ==================== 渲染器 ==================== */
 const canvas = document.getElementById('scene');
@@ -24,8 +24,26 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance',
   stencil: false,
 });
+/**
+ * 渲染用的视口尺寸 —— 必须取 documentElement 的 client 尺寸。
+ *
+ * #title 的 left/top 是百分比（基准 = 初始包含块 = documentElement 的 client 尺寸），
+ * 积雪画布又是 100%×100%（同一基准）。而 window.innerHeight 在手机上会跟着
+ * 地址栏/工具栏收起展开变化，两者会差出几十 px：粒子与雪层按 innerHeight 算、
+ * DOM 真字按包含块算，积雪就和字错开了；等下一次 resize（此时两者刚好相等）又对齐。
+ * 统一到 client 尺寸后，三者永远同源。
+ */
+function viewSize() {
+  const de = document.documentElement;
+  return {
+    w: de.clientWidth || window.innerWidth,
+    h: de.clientHeight || window.innerHeight,
+  };
+}
+
+const V0 = viewSize();
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, CONFIG.render.maxPixelRatio));
-renderer.setSize(window.innerWidth, window.innerHeight, false);
+renderer.setSize(V0.w, V0.h, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping;
 renderer.setClearColor(0x000000, 1);
@@ -35,7 +53,7 @@ const scene = new THREE.Scene();
 
 const camera = new THREE.PerspectiveCamera(
   CONFIG.camera.fov,
-  window.innerWidth / window.innerHeight,
+  V0.w / V0.h,
   CONFIG.camera.near,
   CONFIG.camera.far
 );
@@ -92,7 +110,7 @@ scene.add(snowflakes.points);
 // 单独放一个 HUD 场景，在 bloom 之后叠加渲染，不参与全局辉光
 const hudScene = new THREE.Scene();
 const titleParticles = createTitleParticles(CONFIG.seed);
-titleParticles.setLayout(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
+titleParticles.setLayout(V0.w, V0.h, renderer.getPixelRatio());
 hudScene.add(titleParticles.points);
 
 /* ==================== 地面光环与飘雪 ==================== */
@@ -159,7 +177,7 @@ const snowCover = titleEl
   : null;
 
 // 首次布局：粒子字块 / DOM 真字 / 积雪画布 三者对齐（resize、画质切换都会重算）
-layoutTitle(window.innerWidth, window.innerHeight);
+layoutTitle(V0.w, V0.h);
 
 // 只在按住拖拽时旋转；鼠标单纯移动不再带动镜头（原先的视差会让人感觉画面在抖）
 window.addEventListener('pointermove', (e) => {
@@ -192,8 +210,8 @@ const clickWorld = new THREE.Vector3();
 
 function burstAtPointer(clientX, clientY) {
   clickNdc.set(
-    (clientX / window.innerWidth) * 2 - 1,
-    -(clientY / window.innerHeight) * 2 + 1
+    (clientX / viewSize().w) * 2 - 1,
+    -(clientY / viewSize().h) * 2 + 1
   );
   camera.updateMatrixWorld();
   clickRay.setFromCamera(clickNdc, camera);
@@ -412,11 +430,12 @@ function layoutTitle(w, h) {
 }
 
 function applyQuality() {
+  const v = viewSize();
   renderer.setPixelRatio(currentDpr());
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
-  postfx.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(v.w, v.h, false);
+  postfx.setSize(v.w, v.h);
   updatePixelScale();
-  layoutTitle(window.innerWidth, window.innerHeight);
+  layoutTitle(v.w, v.h);
 }
 
 /* ==================== 开场动画时钟 ====================
@@ -433,6 +452,8 @@ if (window.__xmasStarted) {
 }
 
 function frame(ms) {
+  watchViewport();          // 尺寸/像素比一变（手机工具栏收展）立刻重排，避免积雪错位
+
   const tEnv = ms * 0.001;
   const tIntro = introStart < 0 ? 0 : Math.max(0, tEnv - introStart);
   let dt = lastMs ? (ms - lastMs) * 0.001 : 0.016;
@@ -532,17 +553,33 @@ renderer.setAnimationLoop(frame);
 
 /* ==================== 尺寸自适应 ==================== */
 function onResize() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const { w, h } = viewSize();
+  vwLast = w;
+  vhLast = h;
+  dprLast = window.devicePixelRatio || 1;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(currentDpr());
+  // 尺寸变了就重建 buffer 已经够贵了，像素比没变就别再 setPixelRatio（会二次重建）
+  const dpr = currentDpr();
+  if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
   postfx.setSize(w, h);
   updatePixelScale();
   layoutTitle(w, h);
 }
 window.addEventListener('resize', onResize);
+window.addEventListener('orientationchange', onResize);
+
+/* 手机的地址栏 / 工具栏显隐有时不会派发 resize（或者延迟很久），
+ * 但包含块尺寸已经变了 —— 那样粒子、DOM 字、积雪层就各自错开。
+ * 每帧比一次尺寸，变了立刻重排，成本只是两次属性读取。 */
+let vwLast = 0, vhLast = 0, dprLast = 0;
+function watchViewport() {
+  const { w, h } = viewSize();
+  const dpr = window.devicePixelRatio || 1;
+  if (w === vwLast && h === vhLast && dpr === dprLast) return;
+  onResize();
+}
 
 /* ==================== 收尾 ==================== */
 canvas.style.cursor = 'grab';
