@@ -370,7 +370,10 @@
 <body>
   <canvas id="scene"></canvas>
 
-  <audio id="bgm" src="https://xmas-bgm-1258595732.cos.ap-shanghai.myqcloud.com/bgm.mp3" loop preload="auto"></audio>
+  <!-- 背景音乐：192kbps 立体声，3.0MB，131s。src 由脚本设置 ——
+       优先走腾讯云 COS（国内 CDN 快），COS 上还没换/取不到时自动回退到包内这份。
+       所以换曲只需要在 COS 控制台替换对象，页面不用再改。 -->
+  <audio id="bgm" loop preload="auto"></audio>
 
   <button id="bgm-toggle" title="音乐开关" aria-label="音乐开关">
     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -451,7 +454,7 @@
       el.textContent = '异步错误：\n' + (e.reason && (e.reason.stack || e.reason.message) || e.reason);
     });
   </script>
-  <script type="module" src="./src/main.js?v=20261211l"></script>
+  <script type="module" src="./src/main.js?v=20261211n"></script>
   <script>
     (function () {
       var HASH = '9552e277ebcc7fa191292c6e900d94dfe6e837d8abf76a2da927d4530d2c8f69';
@@ -468,6 +471,29 @@
       var bgmMuted = localStorage.getItem(MUTED_KEY) === '1';  // 用户主动关过就不再自动响
       var needGesture = false;   // 自动播放被浏览器拦下，等第一次交互补播
       var fadeTimer = null;
+
+      /* 音源：优先 COS（国内 CDN），失败了退回仓库里同曲的那份。
+         两份是同一首同码率，所以 COS 还没替换时页面照样有音乐；
+         换曲时只改 COS 上的 bgm2.mp3 即可，这里不用动。 */
+      var BGM_SRC_COS = 'https://xmas-bgm-1258595732.cos.ap-shanghai.myqcloud.com/bgm2.mp3';
+      var BGM_SRC_LOCAL = './audio/bgm2.mp3';
+      var bgmOnLocal = false;
+
+      function loadBgm() {
+        if (!bgm) return;
+        bgm.src = bgmOnLocal ? BGM_SRC_LOCAL : BGM_SRC_COS;
+        bgm.load();
+      }
+
+      if (bgm) {
+        bgm.addEventListener('error', function () {
+          if (bgmOnLocal) return;        // 本地也取不到就只能静音了
+          bgmOnLocal = true;
+          loadBgm();
+          if (!bgmMuted) playBgm();      // 之前想放的话，切完源补一次
+        });
+        loadBgm();
+      }
 
       function syncBgmBtn() {
         if (!bgmBtn) return;
