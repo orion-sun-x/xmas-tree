@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 // 版本参数用于破除浏览器/CDN 缓存：改了代码就把 V 加一，避免手机拿到旧模块
-import { CONFIG } from './config.js?v=20261211a';
-import { damp } from './util.js?v=20261211a';
-import { createNeedles } from './tree/needles.js?v=20261211a';
-import { createStar } from './tree/star.js?v=20261211a';
-import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261211a';
-import { createBalls } from './tree/balls.js?v=20261211a';
-import { createGroundRings } from './env/ground.js?v=20261211a';
-import { createSky } from './env/sky.js?v=20261211a';
-import { createSnow } from './env/snow.js?v=20261211a';
-import { createSnowpack } from './env/snowpack.js?v=20261211a';
-import { createFireworks } from './env/fireworks.js?v=20261211a';
-import { createPostFX } from './postfx.js?v=20261211a';
-import { createTitleParticles } from './ui/titleParticles.js?v=20261211a';
+import { CONFIG } from './config.js?v=20261211j';
+import { damp } from './util.js?v=20261211j';
+import { createNeedles } from './tree/needles.js?v=20261211j';
+import { createStar } from './tree/star.js?v=20261211j';
+import { createGarland, createSnowflakes } from './tree/decorations.js?v=20261211j';
+import { createBalls } from './tree/balls.js?v=20261211j';
+import { createGroundRings } from './env/ground.js?v=20261211j';
+import { createSky } from './env/sky.js?v=20261211j';
+import { createSnow } from './env/snow.js?v=20261211j';
+import { createSnowpack } from './env/snowpack.js?v=20261211j';
+import { createFireworks } from './env/fireworks.js?v=20261211j';
+import { createPostFX } from './postfx.js?v=20261211j';
+import { createTitleParticles } from './ui/titleParticles.js?v=20261211j';
+import { createSnowCover } from './ui/snowCover.js?v=20261211j';
 
 /* ==================== 渲染器 ==================== */
 const canvas = document.getElementById('scene');
@@ -54,6 +55,13 @@ const STAR_SPIN_SPEED = (Math.PI * 2) / 12;      // 到顶后自转：12 秒/圈
 const STAR_SPIN_DELAY = 5.65;                    // 自转起点：0.15 + 5.5（到达树顶）
 const TITLE_START = 6.35;                        // 献词粒子开始汇聚：星星到顶后 0.7s
 const TITLE_DUR = 2.80;                          // 汇聚时长
+const TITLE_DONE = TITLE_START + TITLE_DUR;      // 汇聚完成：真正的文字接手
+const TEXT_FADE_START = TITLE_DONE - 0.20;       // 粒子字形开始淡出
+const TEXT_FADE_DUR = 0.55;                      // 粒子字形淡出时长
+const DOM_FADE_START = TITLE_DONE - 0.05;        // DOM 真字开始淡入（与粒子交叉过渡）
+const DOM_FADE_DUR = 0.55;
+const SNOW_START = TITLE_DONE - 0.4;              // 字成形后开始积雪
+const SNOW_DUR = 20.0;                           // 20s 内字顶积雪由无到有、线性长厚
 let starYawBase = null;                          // 自转起始朝向（对齐相机方位，切换无跳变）
 star.group.position.set(0, STAR_Y_START, 0);
 star.group.renderOrder = -30;
@@ -144,6 +152,14 @@ const cam = {
 };
 
 const titleEl = document.getElementById('title');
+
+// 字顶积雪层：叠在文字之上的独立 2D 画布（画在 WebGL 里的雪会被 DOM 字挡住）
+const snowCover = titleEl
+  ? createSnowCover(titleParticles.snowSeeds, CONFIG.seed)
+  : null;
+
+// 首次布局：粒子字块 / DOM 真字 / 积雪画布 三者对齐（resize、画质切换都会重算）
+layoutTitle(window.innerWidth, window.innerHeight);
 
 // 只在按住拖拽时旋转；鼠标单纯移动不再带动镜头（原先的视差会让人感觉画面在抖）
 window.addEventListener('pointermove', (e) => {
@@ -364,6 +380,7 @@ if (resetBtn) {
 let lastMs = 0;
 let fpsAcc = 0;
 let fpsCount = 0;
+let domFadeLast = -1;        // DOM 献词当前透明度（避免每帧写样式）
 
 /* ---------- 画质自适应 ----------
  * 掉帧时**不再一刀砍到 dpr=1**（那会让整屏和献词明显发糊），
@@ -381,12 +398,25 @@ function currentDpr() {
   return Math.min(base, Math.max(1.5, base * QUALITY_SCALES[qualityIdx]));
 }
 
+/** 重算献词相关布局：粒子块、DOM 真实文字、字顶积雪画布三者的坐标必须一致 */
+function layoutTitle(w, h) {
+  const layout = titleParticles.setLayout(w, h, renderer.getPixelRatio());
+  if (!layout) return layout;
+  if (titleEl) {
+    titleEl.style.left = layout.leftPct.toFixed(3) + '%';
+    titleEl.style.top = layout.topPct.toFixed(3) + '%';
+    titleEl.style.setProperty('--k', layout.k.toFixed(4));   // 无单位：CSS 里 calc(Npx * var(--k))
+  }
+  if (snowCover) snowCover.setLayout(w, h, window.devicePixelRatio || 1, layout);
+  return layout;
+}
+
 function applyQuality() {
   renderer.setPixelRatio(currentDpr());
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   postfx.setSize(window.innerWidth, window.innerHeight);
   updatePixelScale();
-  titleParticles.setLayout(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
+  layoutTitle(window.innerWidth, window.innerHeight);
 }
 
 /* ==================== 开场动画时钟 ====================
@@ -437,9 +467,26 @@ function frame(ms) {
   }
   garland.update(tIntro, se);   // 光带绕树，星星扫过时点亮（se = 上升进度）
 
-  // 献词粒子字：星星到顶后开始，粒子从星星处汇聚成字
+  // 献词粒子字：星星到顶后开始，粒子从星星处汇聚成字；
+  // 汇聚完成后粒子淡出、真正的文字淡入（同一个位置，交叉过渡）
   const titleP = Math.min(1, Math.max(0, (tIntro - TITLE_START) / TITLE_DUR));
-  titleParticles.update(tEnv, titleP);
+  const textFade = 1 - Math.min(1, Math.max(0, (tIntro - TEXT_FADE_START) / TEXT_FADE_DUR));
+  titleParticles.update(tEnv, titleP, textFade);
+
+  // DOM 真字：按同一套布局定位，汇聚完成前淡入；字顶积雪随时间增厚
+  if (titleEl) {
+    const f = Math.min(1, Math.max(0, (tIntro - DOM_FADE_START) / DOM_FADE_DUR));
+    if (Math.abs(f - domFadeLast) > 0.004) {
+      domFadeLast = f;
+      titleEl.style.opacity = f.toFixed(3);
+    }
+  }
+
+  // 字顶积雪：从无到有线性长厚（不做缓动 —— 缓动会在中段忽然「一片冒出来」）
+  if (snowCover) {
+    const sg = Math.min(1, Math.max(0, (tIntro - SNOW_START) / SNOW_DUR));
+    snowCover.update(sg);
+  }
   balls.update(tIntro, camera);
   snowflakes.update(tIntro);
   groundRings.update(tEnv);
@@ -493,7 +540,7 @@ function onResize() {
   renderer.setSize(w, h, false);
   postfx.setSize(w, h);
   updatePixelScale();
-  titleParticles.setLayout(w, h, renderer.getPixelRatio());
+  layoutTitle(w, h);
 }
 window.addEventListener('resize', onResize);
 
@@ -515,6 +562,7 @@ requestAnimationFrame(() => {
 
 window.__dbg = {
   scene, camera, renderer, postfx, cam, THREE, tree, fireworks,
+  hudScene, titleParticles,
   // 画质档位调试：setQuality(0|1)，getQuality() 看当前像素比
   setQuality(i) {
     qualityIdx = Math.max(0, Math.min(QUALITY_SCALES.length - 1, i));

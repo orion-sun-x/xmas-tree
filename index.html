@@ -43,43 +43,59 @@
     color: rgba(150, 245, 200, 0.9);
   }
 
+  /* 献词真实文字：位置/字号由 JS 按粒子画布的布局换算（--k = 画布 px → 屏幕 px），
+     保证与粒子成字的下落位置完全重合，切换时看不出跳变。
+     字顶的积雪由独立画布 #snow-cover 叠加，字本身的颜色不改动 */
   #title {
-    position: absolute; left: 6.5vw; top: 33%;
+    position: absolute; left: 6.5%; top: 33%;
     pointer-events: none; user-select: none;
     opacity: 0;
-    transition: opacity 2.2s ease 0.6s;
-    will-change: transform;
     color: #ffe7bb;
-    font-family: Georgia, "Times New Roman", "Songti SC", serif;
+    font-family: Georgia, "Times New Roman", "Songti SC", "STSong", SimSun, serif;
+    --k: 0.5;
+    white-space: nowrap;
   }
-  #title.show { opacity: 1; }
   #title .dedication {
-    margin-bottom: 16px;
-    font-size: clamp(13px, 1.25vw, 19px);
+    position: absolute; left: 0;
+    top: calc(56px * var(--k));
+    transform: translateY(-50%);
+    margin: 0; line-height: 1;
+    font-size: calc(44px * var(--k));
     font-style: italic;
-    color: rgba(255, 226, 182, 0.80);
-    text-shadow: 0 0 22px rgba(255, 196, 110, 0.45);
+    letter-spacing: 0.205em;          /* SXR / WLL 字距，与粒子画布一致 */
   }
-  #title .dedication .n { letter-spacing: 0.20em; }
   #title .dedication .heart {
-    color: #ff9db4;
-    text-shadow: 0 0 18px rgba(255, 140, 175, 0.65);
-    margin: 0 7px;
+    font-size: calc(54px * var(--k));
+    color: #ffb0c6;
+    -webkit-text-fill-color: #ffb0c6;  /* 爱心不参与积雪，保持粉色 */
+    letter-spacing: calc(9px * var(--k));  /* 绝对值：与 SXR 侧的字距等宽 */
+    margin: 0 calc(10px * var(--k));
+    vertical-align: middle;
   }
   #title h1 {
-    font-size: clamp(18px, 2.5vw, 36px);
+    position: absolute; left: 0;
+    top: calc(176px * var(--k));
+    transform: translateY(-50%);
+    margin: 0; line-height: 1;
+    font-size: calc(96px * var(--k));
     font-weight: 400; font-style: italic;
-    letter-spacing: 0.015em; line-height: 1.1;
-    text-shadow: 0 0 28px rgba(255, 196, 110, 0.50), 0 0 72px rgba(255, 170, 80, 0.22);
+    letter-spacing: 0.004em;
+    white-space: nowrap;
   }
   #title .rule {
-    display: block; height: 1px; width: 100%; margin: 14px 0 12px;
-    background: linear-gradient(90deg, rgba(255, 210, 150, 0.55), rgba(255, 210, 150, 0));
+    position: absolute; left: 0;
+    top: calc(252px * var(--k));
+    width: calc(640px * var(--k));
+    height: calc(3px * var(--k));
+    background: linear-gradient(90deg, rgba(255, 210, 150, 0.85), rgba(255, 210, 150, 0));
   }
-  #title p {
-    font-size: clamp(9px, 0.85vw, 12px);
-    letter-spacing: 0.40em; text-indent: 0.40em;
-    color: rgba(255, 226, 182, 0.60);
+  #title .credit {
+    position: absolute; left: 0;
+    top: calc(334px * var(--k));
+    transform: translateY(-50%);
+    margin: 0; line-height: 1;
+    font-size: calc(40px * var(--k));
+    letter-spacing: 0.30em;
   }
 
   #panel {
@@ -193,7 +209,7 @@
   }
 
   @media (max-width: 700px) {
-    #title { left: 7vw; top: 5.5%; }
+    /* 献词位置由 JS 按粒子画布布局设置，移动端不再单独指定 */
     /* 面板与音乐按钮同一排（top 对齐），避免压住左上角献词 */
     #panel {
       right: 74px; top: 20px; bottom: auto;
@@ -361,10 +377,10 @@
   </button>
 
   <div id="title">
-    <p class="dedication"><span class="n">SXR</span> <span class="heart">♡</span> <span class="n">WLL</span></p>
+    <p class="dedication">SXR<span class="heart">♡</span>WLL</p>
     <h1>Merry Christmas</h1>
     <span class="rule"></span>
-    <p>圣诞快乐 · 2026</p>
+    <p class="credit">圣诞快乐 · 2026</p>
   </div>
 
   <div id="panel">
@@ -430,7 +446,7 @@
       el.textContent = '异步错误：\n' + (e.reason && (e.reason.stack || e.reason.message) || e.reason);
     });
   </script>
-  <script type="module" src="./src/main.js?v=20261211a"></script>
+  <script type="module" src="./src/main.js?v=20261211j"></script>
   <script>
     (function () {
       var HASH = '9552e277ebcc7fa191292c6e900d94dfe6e837d8abf76a2da927d4530d2c8f69';

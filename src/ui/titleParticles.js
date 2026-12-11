@@ -23,6 +23,7 @@ uniform vec2 uScale;        // 文字块半宽/半高（NDC）
 uniform float uDpr;
 uniform float uTime;
 uniform float uGlow;        // 亮度系数：小屏压到 bloom 阈值以下，避免光污染
+uniform float uTextFade;    // 汇聚完成后粒子字形淡出（让真正的文字接手）
 
 varying vec3 vColor;
 varying float vAlpha;
@@ -43,7 +44,7 @@ void main() {
   // 呼吸：明暗 + 点径同步缓慢起伏（每颗粒子相位不同，节奏错开）
   float breathe = 0.5 + 0.5 * sin(uTime * 1.15 + aSeed * 40.0);
   gl_PointSize = aSize * uDpr * mix(2.0, 1.0, e) * (0.90 + 0.20 * breathe);
-  vAlpha = e * (0.74 + 0.26 * breathe);
+  vAlpha = e * (0.74 + 0.26 * breathe) * uTextFade;
   vColor = aColor;
 }
 `;
@@ -82,6 +83,14 @@ function drawTracked(ctx, text, x, y, tracking) {
   return x;
 }
 
+/**
+ * 字体栈必须与 index.html 里 #title 的 font-family 完全一致：
+ * 画布既用来采样粒子，也用来定位字顶积雪 —— 只要少一个候选字族，
+ * 某个字形（典型：Georgia 的老式数字 2/0/6）在画布与 DOM 里就不是同一套轮廓，
+ * 雪就会整体错位。这里单独抽出来避免两处漂移。
+ */
+const FAMILY = 'Georgia, "Times New Roman", "Songti SC", "STSong", SimSun, serif';
+
 /** 把整块献词画到离屏画布，返回画布 */
 function paintDedication() {
   const W = 900;
@@ -94,21 +103,23 @@ function paintDedication() {
   ctx.textAlign = 'left';
 
   // ① 献词：SXR ♡ WLL（斜体衬线 + 字距，♡ 用粉色且略大）
-  ctx.font = 'italic 44px Georgia, "Times New Roman", SimSun, serif';
+  // ♡ 两侧间距要一致：SXR→♡ = 9(字距) + 10(间隔)，♡→WLL 也给 9+10
+  // 字距一律换算成 px 与 CSS 的 em 对齐：44px × 0.205em = 9.02px
+  ctx.font = `italic 44px ${FAMILY}`;
   let x = 0;
   ctx.fillStyle = GOLD;
-  x = drawTracked(ctx, 'SXR', x, 56, 9);
-  ctx.font = 'italic 54px Georgia, "Times New Roman", SimSun, serif';
+  x = drawTracked(ctx, 'SXR', x, 56, 9.02);
+  ctx.font = `italic 54px ${FAMILY}`;
   ctx.fillStyle = PINK;
-  x = drawTracked(ctx, '♡', x + 10, 56, 0);
-  ctx.font = 'italic 44px Georgia, "Times New Roman", SimSun, serif';
+  x = drawTracked(ctx, '♡', x + 10, 56, 9.02);
+  ctx.font = `italic 44px ${FAMILY}`;
   ctx.fillStyle = GOLD;
-  drawTracked(ctx, 'WLL', x + 10, 56, 9);
+  drawTracked(ctx, 'WLL', x + 10, 56, 9.02);
 
-  // ② 主标题
-  ctx.font = 'italic 96px Georgia, "Times New Roman", "Songti SC", SimSun, serif';
+  // ② 主标题（CSS letter-spacing 0.004em × 96px = 0.384px，逐字补上）
+  ctx.font = `italic 96px ${FAMILY}`;
   ctx.fillStyle = GOLD;
-  ctx.fillText('Merry Christmas', 0, 176);
+  drawTracked(ctx, 'Merry Christmas', 0, 176, 0.384);
 
   // ③ 分隔线（左侧亮、向右渐隐）
   const grad = ctx.createLinearGradient(0, 0, 640, 0);
@@ -117,8 +128,10 @@ function paintDedication() {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 252, 640, 3);
 
-  // ④ 落款
-  ctx.font = '40px "Songti SC", "STSong", SimSun, serif';
+  // ④ 落款（CSS letter-spacing 0.30em × 40px = 12px）
+  // 字体栈原先是宋体优先，数字落到宋体等高数字上；而 DOM 里数字走 Georgia
+  // 老式数字（2/6 有上下伸部），宽度与高度都不同 —— 这正是 2026 积雪错位的原因
+  ctx.font = `40px ${FAMILY}`;
   ctx.fillStyle = GOLD;                       // 与其他行同色，不做额外提亮
   drawTracked(ctx, '圣诞快乐 · 2026', 0, 334, 12);
 
@@ -137,10 +150,10 @@ export function createTitleParticles(seed = 2026) {
   // 每格再做 3×3 超采样：格内只要碰到笔画就落一个点，
   // 避免 1px 细横（宋体"圣"字这类）正好卡在两个采样行之间被整条漏掉。
   const BANDS = [
-    { y0: 0,   y1: 100, step: 1.8 },   // SXR ♡ WLL
-    { y0: 100, y1: 236, step: 2.2 },   // Merry Christmas
-    { y0: 236, y1: 272, step: 1.7 },   // 分隔线
-    { y0: 272, y1: H,   step: 1.4 },   // 圣诞快乐 · 2026
+    { y0: 0,   y1: 100, step: 1.8, font: 44 },   // SXR ♡ WLL
+    { y0: 100, y1: 236, step: 2.2, font: 96 },   // Merry Christmas
+    { y0: 236, y1: 272, step: 1.7, font: 3  },   // 分隔线（厚度 3px）
+    { y0: 272, y1: H,   step: 1.4, font: 40 },   // 圣诞快乐 · 2026
   ];
 
   const SUB = [-0.33, 0, 0.33];        // 3×3 子采样偏移（相对步长）
@@ -148,7 +161,8 @@ export function createTitleParticles(seed = 2026) {
   const raw = [];
   let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
 
-  for (const band of BANDS) {
+  for (let bi = 0; bi < BANDS.length; bi++) {
+    const band = BANDS[bi];
     for (let y = band.y0; y < band.y1; y += band.step) {
       for (let x = 0; x < W; x += band.step) {
         // 格内找第一个命中笔画的子样本（取命中的那个像素颜色）
@@ -184,6 +198,47 @@ export function createTitleParticles(seed = 2026) {
         if (py < minY) minY = py;
         if (py > maxY) maxY = py;
       }
+    }
+  }
+
+  // ---------- 字顶轮廓：逐列扫描 ----------
+  // 积雪要贴着字顶长，就得知道「每一列的字形上沿」——抽样点太稀，
+  // 相邻采样之间会漏整片笔画，雪粒就悬在空隙上方，看着像浮着一层。
+  // 这里对每行的每一列从上往下找第一个不透明像素，得到逐列上沿，雪粒沿它生成。
+  const snowSeeds = [];
+  const COL_STEP = 0.95;                 // 列间距（画布 px）：比雪粒半径还小，轮廓才连续
+  const REL_MAX = 0.45;                 // 只给每行最上面 0.45 字高以内的部分积雪（再往下就是字身，不长雪）
+
+  for (let bi = 0; bi < BANDS.length; bi++) {
+    const band = BANDS[bi];
+    if (band.font < 10) continue;       // 分隔线只有 3px 薄横，不积雪（否则叠成白竖条）
+
+    // 本行真实最高点：整行扫一遍取最靠上的一行像素
+    let top = 1e9;
+    for (let y = band.y0; y < band.y1 && top === 1e9; y++) {
+      for (let x = 0; x < W; x++) {
+        if (data[(y * W + x) * 4 + 3] >= 90) { top = y; break; }
+      }
+    }
+    if (top === 1e9) continue;
+
+    for (let x = 0; x < W; x += COL_STEP) {
+      const ix = Math.round(x);
+      let ty = -1;
+      for (let y = band.y0; y < band.y1; y++) {
+        if (data[(y * W + ix) * 4 + 3] >= 90) { ty = y; break; }
+      }
+      if (ty < 0) continue;
+      const rel = (ty - top) / band.font;
+      if (rel > REL_MAX) continue;      // 字身中下部不长雪，只有每行顶部那一截
+      snowSeeds.push({
+        x: ix,
+        y: ty,                          // 该列字形上沿（整数像素，贴近真实轮廓）
+        // 越靠行顶权重越大 → 雪越厚；但给个 0.62 的下限，
+        // 免得小写字母 / 中文细笔画顶部只落几颗雪，看着比大写字母秃
+        w: 0.62 + 0.38 * (1 - rel / REL_MAX),
+        f: band.font,                   // 字号：小字行的雪粒要相应地更细
+      });
     }
   }
 
@@ -254,6 +309,7 @@ export function createTitleParticles(seed = 2026) {
     uDpr: { value: 1 },
     uGlow: { value: 1.08 },
     uTime: { value: 0 },
+    uTextFade: { value: 1 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -293,17 +349,34 @@ export function createTitleParticles(seed = 2026) {
 
     // 献词已独立于 bloom 管线（在后期之后叠加），无需再压亮度
     uniforms.uGlow.value = 1;
+
+    // 供 DOM 真字定位用：canvas 像素 → 屏幕像素的缩放系数 k，
+    // 以及画布(0,0) 在屏幕上的位置（% 单位，避免换算误差）
+    const k = (blockW * w * 0.5) / halfW;         // canvas px → screen px
+    return {
+      k,
+      leftPx: left * w - minX * k,                // 画布(0,0) 的屏幕位置
+      topPx: top * h - minY * k,
+      leftPct: ((left * w - minX * k) / w) * 100,
+      topPct: ((top * h - minY * k) / h) * 100,
+    };
   }
 
   return {
     points,
     uniforms,
     count: n,
+    snowSeeds,
     setLayout,
-    /** progress: 0 = 未出现，1 = 完全汇聚 */
-    update(t, progress) {
+    /**
+     * progress : 0 = 未出现，1 = 完全汇聚
+     * textFade : 1 = 粒子字形可见，0 = 已淡出（交给 DOM 文字）
+     */
+    update(t, progress, textFade = 1) {
       uniforms.uTime.value = t;
       uniforms.uProgress.value = progress;
+      uniforms.uTextFade.value = textFade;
+      points.visible = textFade > 0.001;
     },
   };
 }

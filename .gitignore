@@ -4,3 +4,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .security/
+_shots/
+shot.py
+zoom.py
+mob.py
+probe.py
+measure.py
